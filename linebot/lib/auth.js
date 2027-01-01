@@ -6,6 +6,7 @@
 import { mintCustomToken } from './gauth.js';
 
 const DEFAULT_ORIGIN = 'https://satirap.github.io';
+const MAX_BODY = 8192;
 
 export async function handleAuthRequest(request, env, { fetchFn, now = Date.now() }){
   const allowed = env.ALLOWED_ORIGIN || DEFAULT_ORIGIN;
@@ -20,8 +21,11 @@ export async function handleAuthRequest(request, env, { fetchFn, now = Date.now(
   const channel = env.LINE_LOGIN_CHANNEL_ID;
   if(!channel || !env.GOOGLE_SERVICE_ACCOUNT_JSON) return reply(503, { error: 'not configured' });
 
+  if(Number(request.headers.get('content-length')) > MAX_BODY) return reply(413, { error: 'too large' });
+  const raw = await request.text().catch(() => '');
+  if(raw.length > MAX_BODY) return reply(413, { error: 'too large' });
   let idToken;
-  try{ idToken = (await request.json()).idToken; }catch(e){}
+  try{ idToken = JSON.parse(raw).idToken; }catch(e){}
   if(typeof idToken !== 'string' || !idToken || idToken.length > 4096) return reply(400, { error: 'bad request' });
 
   let claims;

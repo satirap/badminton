@@ -248,4 +248,31 @@ test('B2 cashier cannot change the billing snapshot', async () => {
   await assertSucceeds(setDoc(doc(C(), 'payment_sessions/OPEN'), { players, billing }, { merge: true }));
 });
 
+test('F1 cashier: price, cost and bill-lock fields are admin only', async () => {
+  const ref = doc(C(), 'payment_sessions/OPEN');
+  for(const x of [{ perPerson: 1 }, { priceOverride: 1 }, { priceOverrideManual: true }, { billFinalAt: '2027-01-01T00:00:00Z' }, { billing: { mode: 'buffet', price: 1 } }, { totalCost: 1 }, { courtRate: 1 }])
+    await assertFails(setDoc(ref, { players, ...x }, { merge: true }));
+  await assertSucceeds(setDoc(doc(A(), 'payment_sessions/OPEN'), { players, perPerson: 130 }, { merge: true }));
+});
+
+test('F2 pay amount must be > 0; time-based k is accepted and still mirrored', async () => {
+  await assertFails(put(A(), 'OPEN', entry('line:Uadmin', { amount: 0 })));
+  await assertFails(put(C(), 'OPEN', entry('line:Ucash', { amount: 0 })));
+  const k = Date.now();
+  await assertSucceeds(put(C(), 'OPEN', entry('line:Ucash', { k })));
+  await assertFails(put(C(), 'OPEN', entry('line:Ucash', { k, op: 'reverse', amount: 1 })));
+  await assertSucceeds(put(C(), 'OPEN', entry('line:Ucash', { k, op: 'reverse' })));
+});
+
+test('F3 legacy k=0 reversal is admin only; cashier may get r_* only', async () => {
+  const legacy = uid => entry(uid, { op: 'reverse', k: 0 });
+  await assertFails(put(C(), 'OPEN', legacy('line:Ucash')));
+  await assertSucceeds(put(A(), 'OPEN', legacy('line:Uadmin')));
+  await assertSucceeds(getDoc(doc(C(), 'payment_sessions/OPEN/ledger/r_p1_0')));
+  await assertSucceeds(getDoc(doc(C(), 'payment_sessions/OPEN/ledger/r_missing_1')));
+  await assertFails(getDoc(doc(C(), 'payment_sessions/OPEN/ledger/p_p1_1')));
+  await assertFails(getDocs(collection(C(), 'payment_sessions/OPEN/ledger')));
+  for(const db of [env.unauthenticatedContext().firestore(), as('line:Urandom')]) await assertFails(getDoc(doc(db, 'payment_sessions/OPEN/ledger/r_p1_0')));
+});
+
 test.after(async () => { await env.cleanup(); });

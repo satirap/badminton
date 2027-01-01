@@ -17,7 +17,9 @@ const SA = await makeSaJson();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-'));
 const src = fs.readFileSync(path.join(here, '../../../payment.html'), 'utf8');
 assert.match(src, /const AUTH_URL = '[^']*';/);
-fs.writeFileSync(path.join(tmp, 'payment.html'), src.replace(/const AUTH_URL = '[^']*';/, `const AUTH_URL = '${AUTH_URL}';`));
+// CSP ของจริง + อนุญาต emulator / AUTH_URL ปลอมในสำเนาเทสต์เท่านั้น
+fs.writeFileSync(path.join(tmp, 'payment.html'), src.replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:8089 ws://127.0.0.1:8089 http://127.0.0.1:9099")
+  .replaceAll('https://badminton-linebot.vercel.app', new URL(AUTH_URL).origin).replace(/const AUTH_URL = '[^']*';/, `const AUTH_URL = '${AUTH_URL}';`));
 const server = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); fs.createReadStream(path.join(tmp, 'payment.html')).pipe(r); });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -32,7 +34,12 @@ const decV = v => 'mapValue' in v ? decF(v.mapValue.fields) : 'arrayValue' in v 
   : 'integerValue' in v ? Number(v.integerValue) : 'nullValue' in v ? null : Object.values(v)[0];
 const decF = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, decV(v)]));
 const dec = d => decF(d.fields);
-const ledgerOf = async sid => Object.fromEntries(((await readDoc(`payment_sessions/${sid}/ledger`)).documents || []).map(d => [d.name.split('/').pop(), dec(d)]));
+const ledgerRaw = async sid => ((await readDoc(`payment_sessions/${sid}/ledger`)).documents || []).map(d => [d.name.split('/').pop(), dec(d)]);
+/** id ลงท้ายด้วยเลขเวลา → แปลงเป็นลำดับ 1,2,… ต่อผู้เล่น */
+const ledgerOf = async sid => { const all = await ledgerRaw(sid), ks = {};
+  all.forEach(([, e]) => (ks[e.pid] ||= new Set()).add(e.k));
+  return Object.fromEntries(all.map(([id, e]) => { const i = [...ks[e.pid]].sort((a, b) => a - b).indexOf(e.k) + 1;
+    return e.k > 1e12 ? [id.replace(/_\d+$/, '_' + i), { ...e, k: i }] : [id, e]; })); };
 
 await fetch(`http://127.0.0.1:8089/emulator/v1/projects/${P}/databases/(default)/documents`, { method: 'DELETE' });
 // โหลด rules จริงของ repo เข้า emulator (firebase.json อ้างไฟล์นอกโฟลเดอร์ไม่ได้)
@@ -56,11 +63,12 @@ const line = fakeFetch([['POST', /api\.line\.me\/oauth2\/v2\.1\/verify/, c => ({
   sub: new URLSearchParams(c.body).get('id_token').split(':')[1], exp: Date.now() / 1000 + 600 } })]]);
 
 const browser = await chromium.launch();
-async function open(sub, sid = 'CUR'){
-  const ctx = await browser.newContext(); const page = await ctx.newPage();
+const cspViolations = [];
+async function open(sub, sid = 'CUR', ctxOpts = {}){
+  const ctx = await browser.newContext(ctxOpts); const page = await ctx.newPage();
   page.on('dialog', d => d.accept());
   const logs = [], errors = [];
-  page.on('console', m => logs.push(m.type() + ' ' + m.text()));
+  page.on('console', m => { logs.push(m.type() + ' ' + m.text()); if(/Content Security Policy/i.test(m.text())) cspViolations.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
   await page.addInitScript(s => { window.__SUB = s; }, sub);
   await page.route('**/*', async route => {
@@ -125,7 +133,7 @@ await check('E2 cashier: LINE login → tick through the UI saves; delete/comple
   assert.equal(d.fields.players.arrayValue.values[0].mapValue.fields.cash.booleanValue, true);
   assert.equal(d.fields.cashCount.integerValue, '1');
   const p1 = dec(d).players[0];
-  assert.deepEqual([p1.payK, p1.payAmt], [1, 300]);
+  assert.ok(p1.payK > 1e12); assert.equal(p1.payAmt, 300);
   const led = await ledgerOf('CUR');
   assert.deepEqual(Object.keys(led), ['p_p1_1']);
   assert.deepEqual([led.p_p1_1.by, led.p_p1_1.byRole, led.p_p1_1.byLabel, led.p_p1_1.amount, led.p_p1_1.k], ['line:Ucash', 'cashier', '', 300, 1]);
@@ -178,11 +186,12 @@ await check('E5 admin: cash → transfer → delete writes append-only entries; 
   const page = await adminOn('CUR5');
   await pay(page, 'p2', 'cash');
   await until(async () => (await ledgerOf('CUR5')).p_p2_1, 'p_p2_1');
-  const first = JSON.stringify(await readDoc('payment_sessions/CUR5/ledger/p_p2_1'));
+  const firstId = (await ledgerRaw('CUR5')).find(([id]) => id.startsWith('p_p2_'))[0];
+  const first = JSON.stringify(await readDoc('payment_sessions/CUR5/ledger/' + firstId));
   await pay(page, 'p2', 'transfer');
   await until(async () => (await ledgerOf('CUR5')).p_p2_2, 'p_p2_2');
   assert.deepEqual(Object.keys(await ledgerOf('CUR5')).sort(), ['p_p2_1', 'p_p2_2', 'r_p2_1']);
-  assert.equal(JSON.stringify(await readDoc('payment_sessions/CUR5/ledger/p_p2_1')), first);
+  assert.equal(JSON.stringify(await readDoc('payment_sessions/CUR5/ledger/' + firstId)), first);
   await saved(page);
   await page.evaluate(() => deletePlayer('p2'));
   await until(async () => (await ledgerOf('CUR5')).r_p2_2, 'r_p2_2');
@@ -225,6 +234,95 @@ await check('E7 admin: ⚙️ buffet 180/3 with apply → settings + session sna
   assert.equal((await ledgerOf('CUR5')).p_p1_1.amount, 180);
   assert.deepEqual(denied(page), []);
   assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+/* ── 5.7.0 final fix round (repro จาก QA) ── */
+const mk = ids => ids.map(id => ({ id, name: 'ชื่อ' + id, cash: false, transfer: false }));
+const cloud = async sid => dec(await readDoc('payment_sessions/' + sid)).players;
+let last = 'CUR5';
+async function freshSession(sid, ids){   // เหลือรอบเปิดรอบเดียว
+  await seed('payment_sessions/' + last, { ...CUR, status: 'complete', completedAt: new Date() }); last = sid;
+  await seed('payment_sessions/' + sid, { ...CUR, createdAt: new Date(Date.now() - 1000), updatedAt: new Date(), players: mk(ids) });
+}
+async function staff(sub, role, sid){
+  await seed('app_admins/line:' + sub, { role, label: sub });
+  const page = await open(sub, sid);
+  await page.click('#admin-toggle-btn');
+  await page.click('#auth-body button[data-act="line"]');
+  await page.waitForFunction(r => _role === r, role);
+  await sleep(500);
+  return page;
+}
+const has = async (sid, prefix) => Object.keys(await ledgerOf(sid)).some(k => k.startsWith(prefix));
+
+await check('E8 QA1: stale offline overwrite, then re-tick saves, and so does everything after it', async () => {
+  await freshSession('S8', ['p1', 'p2', 'p3']);
+  const A = await staff('Uboss', 'admin', 'S8'), C = await staff('Ucash8', 'cashier', 'S8');
+  await C.evaluate(() => db.disableNetwork());
+  await pay(A, 'p1', 'cash'); await until(() => has('S8', 'p_p1_'), 'p1'); await saved(A);
+  await pay(C, 'p2', 'cash'); await sleep(500); await C.evaluate(() => db.enableNetwork());
+  await until(async () => (await cloud('S8'))[1].cash === true, 'C lands');
+  assert.equal((await cloud('S8'))[0].cash, false, 'stale overwrite reproduced');
+  await A.waitForFunction(() => session.players[0].cash === false);
+  await pay(A, 'p1', 'cash'); await sleep(1500); await pay(A, 'p3', 'transfer'); await sleep(1500);
+  const p = await cloud('S8');
+  assert.deepEqual([p[0].cash, p[2].transfer], [true, true]);
+  assert.deepEqual(denied(A), []);
+  await A.context().close(); await C.context().close();
+});
+
+for(const who of ['admin', 'cashier']) await check(`E9 QA2: paid state resurrected after a reversal -> ${who} untick sticks, one reversal only`, async () => {
+  const sid = 'S9' + who;
+  await freshSession(sid, ['p1', 'p2']);
+  const A = await staff('Uboss', 'admin', sid), C = await staff('Ucash9', 'cashier', sid);
+  await pay(A, 'p1', 'cash'); await until(() => has(sid, 'p_p1_'), 'p'); await saved(A);
+  await C.waitForFunction(() => session.players[0].cash === true);
+  await C.evaluate(() => db.disableNetwork());
+  await pay(A, 'p1', 'cash'); await until(() => has(sid, 'r_p1_'), 'r'); await saved(A);
+  await pay(C, 'p2', 'cash'); await sleep(500); await C.evaluate(() => db.enableNetwork());
+  await until(async () => (await cloud(sid))[1].cash === true, 'C lands');
+  assert.equal((await cloud(sid))[0].cash, true, 'resurrected');
+  const X = who === 'admin' ? A : await staff('Ucash9b', 'cashier', sid);
+  await X.waitForFunction(() => session.players[0].cash === true);
+  await pay(X, 'p1', 'cash');
+  await until(async () => (await cloud(sid))[0].cash === false, 'untick sticks');
+  assert.equal(Object.keys(await ledgerOf(sid)).filter(k => k.startsWith('r_p1_')).length, 1);
+  for(const pg of new Set([A, C, X])) await pg.context().close();
+});
+
+await check('E10 QA3: current-session slip with a denied ledger write stays "new" and unticked', async () => {
+  await freshSession('S10', ['p1', 'p2']);
+  const A = await staff('Uboss', 'admin', 'S10');
+  await seed('slip_payments/Q3', { status: 'new', amount: 300, senderName: 'ผู้โอนทดสอบ', verified: false, receivedAt: new Date() });
+  await seed('app_admins/line:Uboss', { role: 'admin', label: 'ชื่อใหม่' });   // label เปลี่ยน → rules ปฏิเสธรายการรับเงิน
+  await A.evaluate(() => slipApply({ id: 'Q3', amount: 300 }, [{ sid: 'S10', pid: 'p1' }], false));
+  await sleep(1500);
+  assert.equal(dec(await readDoc('slip_payments/Q3')).status, 'new');
+  assert.equal((await cloud('S10'))[0].transfer, false);
+  await seed('app_admins/line:Uboss', { role: 'admin', label: 'Uboss' });
+  await A.evaluate(() => slipApply({ id: 'Q3', amount: 300 }, [{ sid: 'S10', pid: 'p1' }], false));
+  await until(async () => dec(await readDoc('slip_payments/Q3')).status === 'applied', 'applied');
+  assert.equal((await cloud('S10'))[0].transfer, true);
+  assert.equal(await has('S10', 'p_p1_'), true);
+  await A.context().close();
+});
+
+await check('E11 S5: CSP blocks nothing (desktop + phone UA) and the login is not persisted in IndexedDB', async () => {
+  await freshSession('S11', ['p1']);
+  const page = await open('Uphone', 'S11', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Line/14.0.0' });
+  await seed('app_admins/line:Uphone', { role: 'admin', label: 'มือถือ' });
+  await page.click('#admin-toggle-btn'); await page.click('#auth-body button[data-act="line"]');
+  await page.waitForFunction(() => _adminMode);
+  await sleep(1500);
+  assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.startsWith('firebase:authUser'))), true);
+  const stored = await page.evaluate(() => new Promise(res => { const r = indexedDB.open('firebaseLocalStorageDb');
+    r.onsuccess = () => { const d = r.result; if(!d.objectStoreNames.length) return res(0);
+      const q = d.transaction(d.objectStoreNames[0]).objectStore(d.objectStoreNames[0]).getAll();
+      q.onsuccess = () => res(q.result.filter(x => String(x.fbase_key).startsWith('firebase:authUser')).length); }; r.onerror = () => res(0); }));
+  assert.equal(stored, 0);
+  assert.deepEqual(cspViolations, []);
   await page.context().close();
 });
 
