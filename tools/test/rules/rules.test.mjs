@@ -74,6 +74,19 @@ test('R5 admin: sessions, pool, stock, slips', async () => {
   await assertSucceeds(deleteDoc(doc(db, 'payment_sessions/DONE')));
 });
 
+test('R5b admin may match or ignore an other_receiver slip; nobody else; no other transitions', async () => {
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); for(const id of ['O1', 'O2', 'O3']) await setDoc(doc(f, 'slip_payments/' + id), { status: 'other_receiver', amount: 120 }); });
+  const db = as('line:Uadmin');
+  await assertSucceeds(getDocs(query(collection(db, 'slip_payments'), where('status', '==', 'other_receiver'))));
+  await assertFails(updateDoc(doc(as('line:Ucash'), 'slip_payments/O1'), { status: 'ignored', ignoredAt: new Date() }));
+  await assertFails(updateDoc(doc(db, 'slip_payments/O1'), { status: 'new' }));
+  await assertFails(updateDoc(doc(db, 'slip_payments/O1'), { status: 'applied', amount: 1 }));
+  await assertSucceeds(updateDoc(doc(db, 'slip_payments/O1'), { status: 'ignored', ignoredAt: new Date() }));
+  await assertSucceeds(updateDoc(doc(db, 'slip_payments/O2'), { status: 'applied', sessionId: 'OPEN', sessionIds: ['OPEN'], playerNames: ['เอ'], appliedAuto: false, appliedAt: new Date() }));
+  await assertSucceeds(updateDoc(doc(db, 'slip_payments/O3'), { status: 'cash', cashMarkedAt: new Date(), cashMarkedBy: 'line:Uadmin', cashSessionId: '' }));
+  await assertFails(updateDoc(doc(db, 'slip_payments/O1'), { status: 'applied' }));
+});
+
 test('R6 cashier: tick in the open session only; no delete, no complete', async () => {
   const db = as('line:Ucash');
   const ticked = players.map(p => p.id === 'p1' ? { ...p, cash: true } : p);

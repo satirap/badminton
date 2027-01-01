@@ -329,11 +329,13 @@ function fsDecodeDoc(doc){
   return { name: doc.name, id: String(doc.name || '').split('/').pop(), data };
 }
 
-async function fsExists(env, fetchFn, path){
+/** status ของเอกสารสลิป · ยังไม่มี → null */
+async function fsSlipStatus(env, fetchFn, path){
   const res = await fsFetch(env, fetchFn, `${fsBase(env)}/${path}?mask.fieldPaths=status`);
-  if(res.status === 404) return false;
-  if(res.ok) return true;
-  throw new Error(`firestore get ${res.status}`);
+  if(res.status === 404) return null;
+  if(!res.ok) throw new Error(`firestore get ${res.status}`);
+  const doc = await res.json().catch(() => ({}));
+  return fsDecode(doc.fields && doc.fields.status) || '';
 }
 
 /** อ่านเอกสารเดียว · ไม่มี → null */
@@ -519,8 +521,9 @@ async function handleImage(event, env, deps){
   if(!qr) return 'skip:not-slip-qr';
 
   const path = `${SLIP_COLLECTION}/${qr.transRef}`;
-  if(await fsExists(env, fetchFn, path)){
-    if(shouldReply(env, true)) await lineReply(env, fetchFn, event.replyToken, '⚠️ สลิปนี้เคยส่งมาแล้ว (ไม่นับซ้ำ)');
+  const prior = await fsSlipStatus(env, fetchFn, path);
+  if(prior !== null){
+    if(prior !== 'other_receiver' && shouldReply(env, true)) await lineReply(env, fetchFn, event.replyToken, '⚠️ สลิปนี้เคยส่งมาแล้ว (ไม่นับซ้ำ)');
     return 'duplicate';
   }
 
@@ -533,10 +536,7 @@ async function handleImage(event, env, deps){
 
   const slip = v.ok ? v.slip : null;
   const receiverOk = slip ? receiverMatches(slip, env.RECEIVER_MATCH) : null;
-  if(collect === 'on' && receiverOk === false){           // โอนเข้าบัญชีอื่น = ไม่ใช่สลิปค่าตี: เงียบ ไม่เก็บ
-    console.log('[collect] other-receiver', qr.transRef);
-    return 'skip:other-receiver';
-  }
+  const other = collect === 'on' && receiverOk === false;   // โอนเข้าบัญชีอื่น: เก็บให้แอดมินดูเอง (พับไว้) · ไม่ตอบ
   const lineName = await lineDisplayName(env, fetchFn, event.source);
   const transAt = slip && slip.transAt && Number.isFinite(Date.parse(slip.transAt)) ? new Date(slip.transAt) : null;
 
@@ -559,12 +559,17 @@ async function handleImage(event, env, deps){
     groupId:     event.source.groupId || '',
     messageId:   msg.id,
     receivedAt:  new Date(now),
-    status:      'new',
+    status:      other ? 'other_receiver' : 'new',
     note:        '',
   });
   if(created === 'exists'){
-    if(shouldReply(env, true)) await lineReply(env, fetchFn, event.replyToken, '⚠️ สลิปนี้เคยส่งมาแล้ว (ไม่นับซ้ำ)');
+    if(!other && shouldReply(env, true)) await lineReply(env, fetchFn, event.replyToken, '⚠️ สลิปนี้เคยส่งมาแล้ว (ไม่นับซ้ำ)');
     return 'duplicate';
+  }
+
+  if(other){
+    console.log('[collect] other-receiver', qr.transRef);
+    return 'stored-other-receiver';
   }
 
   if(!slip){
@@ -580,7 +585,7 @@ async function handleImage(event, env, deps){
     return 'stored-wrong-receiver';
   }
   if(shouldReply(env, false)) await lineReply(env, fetchFn, event.replyToken,
-    `✅ รับสลิป ${fmtAmount(slip.amount)} บาท${senderName ? `\nจาก ${senderName}` : ''}`);
+    `✅ รับสลิป ${fmtAmount(slip.amount)} บาท`);   // ไม่ใส่ชื่อผู้โอนจากธนาคารในข้อความกลุ่ม
   return 'stored';
 }
 

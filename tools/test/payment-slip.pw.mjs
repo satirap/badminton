@@ -111,7 +111,10 @@ async function open(db, { errors = {}, admin = true, role = admin ? 'admin' : nu
     window.__LIFF = o.liff;
     window.__FAKE_DENY_WRITES = o.denyWrites; window.__FAKE_DENY_GET = o.denyGet;
     try{
+      const intent = sessionStorage.getItem('fake_ls') ? localStorage.getItem('payment_line_intent') : null;   // localStorage อยู่รอดข้าม redirect ของจริง
+      sessionStorage.setItem('fake_ls', '1');
       localStorage.clear();
+      if(intent) localStorage.setItem('payment_line_intent', intent);
       if(o.liffOn && !sessionStorage.getItem('fake_liff_init')){ sessionStorage.setItem('fake_liff', '1'); sessionStorage.setItem('fake_liff_init', '1'); }
       for(const [k, v] of Object.entries(o.ls || {})) localStorage.setItem(k, v);
       if(o.draft) localStorage.setItem('payment_draft', JSON.stringify(o.draft));
@@ -1680,6 +1683,9 @@ await test('F-U3 billing modal shows the round mode; Cancel writes nothing at al
   await page.evaluate(() => openBillingModal());
   await page.waitForSelector('#billing-modal', { state: 'visible' });
   eq([await page.locator('#bm-current').innerText(), await page.locator('#bm-price').isDisabled()], ['รอบนี้: หารเท่า', true]);
+  await wait(page, () => { const m = document.getElementById('billing-modal');   // รอ animation/layout นิ่งก่อนวัดขนาด
+    return m.getAnimations({ subtree: true }).every(a => a.playState !== 'running')
+      && [...m.querySelectorAll('label:has(input[type=radio],input[type=checkbox])')].every(l => l.getBoundingClientRect().height >= 44); });
   for(const l of await page.locator('#billing-modal label:has(input[type=radio],input[type=checkbox])').all()) ok((await l.boundingBox()).height >= 44, 'F-U6 tap target');
   await page.check('input[name="bm-mode"][value="buffet"]');
   await page.fill('#bm-price', '180'); await page.check('#bm-apply');
@@ -1738,21 +1744,25 @@ const press = (page, to) => page.locator(`#collect-bar button[data-collect="${to
 const barText = page => page.locator('#collect-bar').innerText();
 const waitCollect = (page, id, v) => wait(page, ([id, v]) => (window.__fakeDb.get('payment_sessions', id).collect || '') === v && !_collectBusy, [id, v]);
 
-await test('C1 admin: start -> ปิดรอบ (confirms who still owes) -> reopen; field-level writes; จบรอบ label kept; 44px', async () => {
+await test('C1 admin: start -> ปิดรอบ (confirms who still owes) -> reopen; field-level writes; play-done label; 44px', async () => {
   const page = await openCur(DB58([CUR58()]), { phone: true });
   await payTab(page);
   ok((await barText(page)).includes('ยังไม่เริ่มเก็บเงิน'));
   const btnOk = async to => ok((await page.locator(`#collect-bar button[data-collect="${to}"]`).boundingBox()).height >= 44, 'tap target ' + to);
   await btnOk('on'); await shot(page, 'c1-not-started');
+  // เอกสารก่อน 5.8: แถบส้ม + ปุ่มหลักมีปุ่มเดียว
+  ok(await page.locator('#collect-bar').evaluate(e => e.classList.contains('warn')));
+  ok(await page.locator('#btn-complete').evaluate(e => e.classList.contains('secondary')));
   const before = await cloudOf(page, 'CUR');
   await press(page, 'on'); await waitCollect(page, 'CUR', 'on');
   let c = await cloudOf(page, 'CUR');
-  eq([c.collect, !!c.collectOnAt, c.collectBy, c.collectByLabel, c.status], ['on', true, 'line:Uadmin', '', 'open']);
+  eq([c.collect, !!c.collectOnAt, c.collectBy, c.collectByLabel, c.status], ['on', true, undefined, undefined, 'open']);
   eq(c.updatedAt, before.updatedAt, 'updatedAt untouched');
   let t = await barText(page);
   ok(t.includes('กำลังเก็บเงิน') && t.includes('ปิดรอบ') && t.includes('บอทหยุดรับสลิป'), t);
   await btnOk('done'); await shot(page, 'c1-collecting');
-  ok((await page.locator('#btn-complete').innerText()).includes('จบรอบ'), 'จบรอบ unchanged');
+  eq((await page.locator('#btn-complete').innerText()).trim(), '🏁 เล่นเสร็จ · คิดกองกลาง');
+  ok(await page.locator('#collect-bar, #btn-complete').evaluateAll(es => es.every(e => !e.classList.contains('warn') && !e.classList.contains('secondary'))));
   await page.locator('#btn-complete').scrollIntoViewIfNeeded(); await shot(page, 'c1-collecting-full', { fullPage: true });
   answer(page, false);
   await press(page, 'done'); await sleep(400);
@@ -1764,7 +1774,7 @@ await test('C1 admin: start -> ปิดรอบ (confirms who still owes) -> r
   eq([!!c.collectDoneAt, c.players.filter(p => p.cash || p.transfer).length], [true, 1], 'nobody ticked by closing');
   t = await barText(page);
   ok(t.includes('ปิดรอบแล้ว') && t.includes('เปิดรอบอีกครั้ง'), t);
-  ok(!await page.locator('#unpaid-part').isVisible(), 'no ค้าง count after close');
+  ok(await page.locator('#unpaid-part').isVisible(), 'ค้าง count stays after close');
   await btnOk('on'); await page.evaluate(() => window.scrollTo(0, 0)); await shot(page, 'c1-closed');
   await press(page, 'on'); await waitCollect(page, 'CUR', 'on');
   ok(await page.locator('#unpaid-part').isVisible());
@@ -1791,20 +1801,21 @@ await test('C2 cashier sees the status only; a member sees nothing; another devi
   await m.close2();
 });
 
-await test('C3 complete keeps collecting; history reopens/starts a completed round; closed rounds show no ค้าง', async () => {
-  const page = await openCur(DB58([CUR58({ collect: 'on' }), sess('OLD', 5, 'complete', [P('ส้มโอ')], { collect: 'done' }), sess('NEW', 6, 'complete', [P('ภู')], { collect: undefined })]), { phone: true });
+await test('C3 complete keeps collecting; history reopens/starts a completed round; closed rounds still show ค้าง', async () => {
+  const page = await openCur(DB58([CUR58({ collect: 'on' }), sess('OLD', 5, 'complete', [P('ส้มโอ')], { collect: 'done', totalCount: 1 }), sess('NEW', 6, 'complete', [P('ภู')], { collect: undefined })]), { phone: true });
   await page.evaluate(() => completeSession()); await sleep(300);
   eq(await page.evaluate(() => { const d = window.__fakeDb.get('payment_sessions', 'CUR'); return [d.status, d.collect]; }), ['complete', 'on'], 'จบรอบ != ปิดรอบ');
   await page.evaluate(() => switchTab('history'));
   const card = id => page.locator('.history-card', { hasText: `วันที่ ${id}` });
   await wait(page, () => document.querySelectorAll('.history-card').length === 3);
-  ok((await card('OLD').innerText()).includes('ปิดรอบแล้ว') && !(await card('OLD').innerText()).includes('ยังไม่จ่าย'), 'no unpaid count on closed');
+  const old = await card('OLD').innerText();
+  ok(old.includes('ปิดรอบแล้ว') && old.includes('เล่นเสร็จแล้ว') && old.includes('ยังไม่จ่าย 1') && !old.includes('จบรอบ'), old);
   ok((await card('NEW').innerText()).includes('ยังไม่จ่าย 1') || (await card('NEW').innerText()).includes('เริ่มเก็บเงิน'));
   ok((await card('OLD').locator('.hc-btn.collect').boundingBox()).height >= 44);
   await sleep(3000); await shot(page, 'c3-history', { fullPage: true });
   await page.evaluate(() => viewSession('OLD'));
   await wait(page, () => document.getElementById('vm-sub').textContent.includes('ปิดรอบแล้ว'));
-  ok(!(await page.locator('#vm-body').innerText()).includes('⬜ ค้าง'));
+  ok((await page.locator('#vm-body').innerText()).includes('⬜ ค้าง (1)'));
   await page.evaluate(() => closeViewModal());
   await card('OLD').locator('.hc-btn.collect').click(); await waitCollect(page, 'OLD', 'on');
   await card('NEW').locator('.hc-btn.collect').click(); await waitCollect(page, 'NEW', 'on');
@@ -1854,7 +1865,7 @@ await test('C6 a round closed on another device is never ticked from a stale scr
 const DAY = (id, date, over = {}) => [id, { date, dateDisplay: `วันที่ ${id}`, status: 'open', perPerson: 120, players: [P('ฟ้าใส'), P('ปลาทู', { cash: true })],
   totalCount: 2, paidCount: 1, createdAt: ts(NOW - 400 * 864e5), updatedAt: ts(NOW - 400 * 864e5), ...over }];
 const histTab = async page => { await page.evaluate(() => switchTab('history')); await wait(page, () => document.querySelectorAll('.history-card').length > 0); };
-const strip = d => { const { collect, collectDoneAt, collectDoneBulk, collectBy, collectByLabel, lastWriterId, ...rest } = d; return rest; };
+const strip = d => { const { collect, collectDoneAt, collectDoneBulk, collectPrev, lastWriterId, ...rest } = d; return rest; };
 
 await test('B1 bulk close: only rounds before 2027-01-04 not yet done; confirm has count + range; no ticks/ledger/pool; undo = last batch only', async () => {
   const list = [DAY('A', '2026-11-03', { status: 'complete' }), DAY('B', '2027-01-03', { collect: 'on' }), DAY('EDGE', '2027-01-04'), DAY('LATER', '2027-02-01', { collect: 'on' }),
@@ -1873,7 +1884,7 @@ await test('B1 bulk close: only rounds before 2027-01-04 not yet done; confirm h
   await page.locator('#bulk-close-btn').click(); await waitCollect(page, 'A', 'done');
   const ws = await rawW(page);
   eq(ws.map(w => w.path).sort(), ['payment_sessions/A', 'payment_sessions/B']);
-  ok(ws.every(w => w.op === 'update' && Object.keys(w.data).sort().join() === 'collect,collectBy,collectByLabel,collectDoneAt,collectDoneBulk,lastWriterId'), JSON.stringify(ws[0]));
+  ok(ws.every(w => w.op === 'update' && Object.keys(w.data).sort().join() === 'collect,collectDoneAt,collectDoneBulk,collectPrev,lastWriterId'), JSON.stringify(ws[0]));
   const a = await cloudOf(page, 'A');
   ok(/^b\d+$/.test(a.collectDoneBulk));
   eq(strip(a), strip(orig.A)); eq([await cloudOf(page, 'EDGE'), await cloudOf(page, 'LATER'), await cloudOf(page, 'WAS')], [orig.EDGE, orig.LATER, orig.WAS]);
@@ -1886,7 +1897,7 @@ await test('B1 bulk close: only rounds before 2027-01-04 not yet done; confirm h
   await page.locator('#bulk-undo-btn').click(); await waitCollect(page, 'A', '');
   const u = await rawW(page);
   eq(u.map(w => w.path), ['payment_sessions/A']);
-  ok(Object.values(u[0].data).every(v => v.__delete), 'field deletes only: ' + JSON.stringify(u[0].data));
+  eq(Object.entries(u[0].data).filter(([, v]) => !(v && v.__delete)).map(([k]) => k), ['lastWriterId'], 'never collected before: fields deleted');
   const a2 = await cloudOf(page, 'A');
   eq(['collect', 'collectDoneAt', 'collectDoneBulk'].filter(k => k in a2), []);
   eq([(await cloudOf(page, 'B')).collect, (await cloudOf(page, 'WAS')).collect], ['on', 'done']);
@@ -1918,12 +1929,65 @@ await test('B3 bulk buttons are admin only', async () => {
   await page.close2();
 });
 
+await test('B4 undoing a bulk close restores each round\'s previous collect value', async () => {
+  const page = await open(DB58([DAY('ON', '2026-12-20', { collect: 'on' }), DAY('NONE', '2026-12-13')]));
+  await page.evaluate(() => bulkCloseOld());
+  eq([(await cloudOf(page, 'ON')).collect, (await cloudOf(page, 'ON')).collectPrev, (await cloudOf(page, 'NONE')).collectPrev], ['done', 'on', '']);
+  await page.evaluate(() => bulkUndo());
+  const [a, b] = [await cloudOf(page, 'ON'), await cloudOf(page, 'NONE')];
+  eq([a.collect, 'collect' in b, 'collectPrev' in a, 'collectPrev' in b], ['on', false, false, false]);
+  await page.close2();
+});
+
+await test('N1 a new round is created collecting (no banner, no uid on the doc); an old doc is not migrated until the one tap', async () => {
+  const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} }, { phone: true });
+  await page.evaluate(() => { document.getElementById('paste-input').value = '1. นก\n2. ผึ้ง'; addPlayersFromPaste(); });
+  await wait(page, () => !!editingId && _writeInFlight === 0);
+  const id = await page.evaluate(() => editingId), d = await cloudOf(page, id);
+  eq([d.collect, !!d.collectOnAt, d.status, d.collectBy, d.collectByLabel], ['on', true, 'open', undefined, undefined]);
+  await payTab(page);
+  ok((await barText(page)).includes('กำลังเก็บเงิน'));
+  ok(!await page.locator('#collect-bar').evaluate(e => e.classList.contains('warn')));
+  await page.close2();
+  const old = await openCur(DB58([CUR58()]), { phone: true });
+  await payTab(old); await tick(old, 'ฟ้าใส'); await savedCloud(old); await sleep(300);
+  eq((await cloudOf(old, 'CUR')).collect, undefined, 'existing doc is not migrated by autosave');
+  ok((await barText(old)).includes('บอทยังไม่รับสลิป'));
+  await old.locator('#collect-bar').scrollIntoViewIfNeeded(); await shot(old, 'c1-banner');
+  await press(old, 'on'); await waitCollect(old, 'CUR', 'on');
+  ok(!await old.locator('#collect-bar').evaluate(e => e.classList.contains('warn')));
+  await old.close2();
+});
+
+await test('O1 other_receiver slips: collapsed section, never auto-ticked; admin opens and matches or ignores', async () => {
+  const other = id => slip(id, { status: 'other_receiver', receiverOk: false });
+  const db = DB58([CUR58({ collect: 'on' }, [P('ฟ้าใส'), P('โอ๊ต')])], { slip_payments: obj([other('O1'), other('O2')]), slip_aliases: ALIAS(['ฟ้าใส']) });
+  const page = await openCur(db, { phone: true });
+  await payTab(page);
+  await wait(page, () => _otherSlips.length === 2 && _slipAliasesLoaded);
+  await sleep(1500);
+  ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto tick');
+  eq(await page.locator('#slip-banner').innerText().then(t => t.includes('บัญชีอื่น 2 ใบ') && !t.includes('รอแอดมินตรวจ')), true);
+  await page.evaluate(() => openSlipModal());
+  eq(await page.locator('#slip-modal-body .slip-card').count(), 0, 'collapsed');
+  await sleep(700); await shot(page, 'o1-other-collapsed');
+  await page.locator('button[data-act="others"]').click();
+  eq(await page.locator('#slip-modal-body .slip-card').count(), 2);
+  await shot(page, 'o1-other-open');
+  await page.locator('.slip-card[data-slip="O1"] button[data-act="apply"]').click();
+  await wait(page, () => window.__fakeDb.get('slip_payments', 'O1').status === 'applied' && _otherSlips.length === 1);
+  eq((await cloudOf(page, 'CUR')).players.map(p => p.transfer), [true, false]);
+  await page.locator('.slip-card[data-slip="O2"] button[data-act="ignore"]').click();
+  await wait(page, () => window.__fakeDb.get('slip_payments', 'O2').status === 'ignored' && !_otherSlips.length);
+  await page.close2();
+});
+
 /* ════════ 5.8.0 LINE login ════════ */
 const ADMINDB = () => ({ ...DB57(), app_admins: { 'line:Uadmin': { role: 'admin' } } });
 const isAdminUi = page => wait(page, () => typeof _booted !== 'undefined' && _booted && document.body.classList.contains('admin-mode'));
-const fromLine = async page => { await page.goto(base + '/payment.html?lineLogin=1'); await page.waitForFunction(() => typeof _booted !== 'undefined' && _booted); };
+const fromLine = async (page, tapped = true) => { if(tapped) await page.evaluate(() => localStorage.setItem('payment_line_intent', String(Date.now()))); await page.goto(base + '/payment.html?lineLogin=1'); await page.waitForFunction(() => typeof _booted !== 'undefined' && _booted); };
 
-await test('LG1 LINE returns in a new tab (sessionStorage flag lost): the URL param finishes the login, no tap', async () => {
+await test('LG1 LINE returns in a new tab (sessionStorage flag lost): the recent tap finishes the login', async () => {
   const page = await open(ADMINDB(), { role: null, liffOn: true });
   eq(page.authPosts, [], 'plain URL does not sign in by itself');
   await fromLine(page); await isAdminUi(page);
@@ -1956,6 +2020,16 @@ await test('LG4 cancelled at LINE (param present, not logged in): no redirect, p
   await fromLine(page); await sleep(500);
   eq(await page.evaluate(() => [location.search, window.__liffCalls.login.length, sessionStorage.getItem('fake_liff_login')]), ['', 0, null]);
   await page.close2();
+});
+
+await test('LG4b ?lineLogin=1 without a recent tap (link shared in the group, or tap older than 10 min) never signs in', async () => {
+  for(const ls of [undefined, { payment_line_intent: String(Date.now() - 11 * 60e3) }]){
+    const page = await open(ADMINDB(), { role: null, liffOn: true, ls });
+    await page.goto(base + '/payment.html?lineLogin=1'); await page.waitForFunction(() => typeof _booted !== 'undefined' && _booted);
+    await sleep(800);
+    eq([page.authPosts.length, await page.evaluate(() => [location.search, window.__liffCalls.init, document.body.classList.contains('admin-mode')])], [0, ['', 0, false]]);
+    await page.close2();
+  }
 });
 
 /* iOS Safari: กลับมาแท็บใหม่ = sessionStorage ว่าง · ไม่มี param · localStorage ยังอยู่ · LIFF login แล้ว */
@@ -2017,6 +2091,10 @@ await test('R4 number glued to a name is a person; court/time/money tails and da
   const dup = await page.evaluate(() => { const x = parseRoster('1. นก\n2. ผึ้ง\n2. ปลา\n3. นก\n4. เมฆ'); return [x.names, rosterGaps(x.nums), x.skipped]; });
   eq(dup, [['นก', 'ผึ้ง', 'ปลา', 'นก', 'เมฆ'], [], []]);
   eq(await page.evaluate(() => rosterGaps([1, 2, 3, 2, 4])), [], 'out of order duplicate is not a gap');
+  for(const l of ['9 คนแรก', '9คนแรกแจกของ', '3 คอร์ท 11.00-13.00', '3 คอร์ทที่ 4,5', '220 บาท/ชม', '10 ลูก', '2 ชม/คอร์ท', '4 คอร์ท3']) eq(await one(l), [], l);
+  for(const n of ['ชมพู่', 'ลูกตาล', 'คนดี', 'น้ำ', 'Th@mmie']) eq(await one('6 ' + n), [n]);
+  eq(await page.evaluate(() => { const g = t => { const x = parseRoster(t); return rosterGaps(x.nums, x.empty); };
+    return [g('1. นก\n2. ผึ้ง\n3.\n4.\n5. ปลา'), g('1. นก\n3.\n5. ปลา')]; }), [[], [2, 4]], 'empty slots present in the text are not gaps');
   await page.close2();
 });
 

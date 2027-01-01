@@ -39,7 +39,7 @@ test('S1 no service account: senderName stored and echoed masked; nothing extra 
   try{ await run({}, f); }finally{ console.log = oLog; console.error = oErr; }
   assert.equal(state.created.fields.senderName.stringValue, 'ทดสอบ ใ.');
   assert.ok(!JSON.stringify(state.created).includes('ใจดี'), 'full surname nowhere in the stored doc');
-  assert.equal(state.replies[0], '✅ รับสลิป 120 บาท\nจาก ทดสอบ ใ.');
+  assert.equal(state.replies[0], '✅ รับสลิป 120 บาท');
   assert.ok(!logs.join('\n').includes('ใจดี'));
 });
 
@@ -66,7 +66,7 @@ for(const [label, withSa, flag, expected] of [
     const f = fakeFetch([...slipFlowRoutes(s2g, state), ['POST', /oauth2\.googleapis\.com\/token/, () => ({ json: { access_token: 't', expires_in: 3600 } })]]);
     await quiet(() => run(env, f));
     assert.equal(state.created.fields.senderName.stringValue, expected);
-    assert.equal(state.replies[0], `✅ รับสลิป 120 บาท\nจาก ${expected}`);
+    assert.equal(state.replies[0], '✅ รับสลิป 120 บาท');   // ชื่อจากธนาคารไม่ออกในกลุ่ม
   });
 }
 

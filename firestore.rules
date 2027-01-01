@@ -71,7 +71,7 @@ service cloud.firestore {
     // ชื่อจริงจากสลิป: แอดมินเท่านั้น · bot ใช้ service account (ข้าม rules)
     match /slip_payments/{id} {
       allow read: if isAdmin();
-      allow update: if isAdmin() && resource.data.status == 'new'
+      allow update: if isAdmin() && resource.data.status in ['new', 'other_receiver']   // other_receiver = โอนเข้าบัญชีอื่น (bot เก็บเงียบ)
         && request.resource.data.status in ['applied', 'ignored', 'cash']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
              ['status','sessionId','sessionIds','playerNames','appliedAuto','appliedAt','ignoredAt',

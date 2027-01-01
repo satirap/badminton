@@ -60,9 +60,11 @@ test('close then reopen: the same bot stops and starts again', async () => {
   assert.equal((await run({ sessions: [s] })).result, 'stored');
 });
 
-test('collecting + transfer to another account: silent, not stored', async () => {
+test('collecting + transfer to another account: silent, stored as other_receiver', async () => {
   const r = await run({ sessions: [{ collect: 'on' }], receiver: OTHER });
-  assert.deepEqual([r.result, r.stored, r.replied], ['skip:other-receiver', false, false]);
+  assert.deepEqual([r.result, r.stored, r.replied], ['stored-other-receiver', true, false]);
+  assert.deepEqual([r.state.created.fields.status.stringValue, r.state.created.fields.receiverOk.booleanValue], ['other_receiver', false]);
+  assert.equal((await run({ sessions: [{ collect: 'on' }] })).state.created.fields.status.stringValue, 'new');
 });
 
 test('collecting + receiver cannot be verified (unverified slip / no receiver data) -> stored for the admin', async () => {
@@ -95,4 +97,16 @@ test('no service account -> unknown: no query, stored as before', async () => {
   const r = await run({ env: { ...ENV, GOOGLE_SERVICE_ACCOUNT_JSON: '' } });
   assert.deepEqual([r.result, r.stored, r.state.query], ['stored', true, undefined]);
   assert.ok(r.logs.some(l => l.includes('[collect] unknown')));
+});
+
+test('resending a slip already stored as other_receiver stays silent; any other status still answers', async () => {
+  for(const [status, replies] of [['other_receiver', 0], ['new', 1]]){
+    _resetAuthCache();
+    const state = {};
+    const f = fakeFetch([['GET', /slip_payments\/TESTREF/, () => ({ json: { fields: { status: { stringValue: status } } } })],
+      ...slipFlowRoutes([['POST', /oauth2\.googleapis\.com\/token/, () => ({ json: { access_token: 't', expires_in: 3600 } })],
+        ['POST', /documents:runQuery/, () => ({ json: [{ document: { name: 'x/payment_sessions/S0', fields: {} } }] })]], state)]);
+    const out = await handleWebhook(await signedBody(ENV.LINE_CHANNEL_SECRET, imageEvent()), ENV, { fetchFn: f, decodeQr: () => QR, now: Date.now() });
+    assert.deepEqual([out.results[0], (state.replies || []).length, !!state.created], ['duplicate', replies, false]);
+  }
 });
