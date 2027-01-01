@@ -3,6 +3,7 @@
  * ตั้งค่าผ่านตัวแปร window ก่อนโหลดหน้า:
  *   __FAKE_DB        { collection: { docId: data } }  (วันที่ใส่เป็น {__ts: ms})
  *   __FAKE_USER      {uid,email} | null  (ผู้ใช้ที่ login ค้างตอนโหลด)
+ *   __FAKE_CLAIMS    { uid: { lname, lpic } }  (claim ใน ID token)
  *   signInWithCustomToken(t)  → t ต้องขึ้นต้น 'fake-custom:' ตามด้วย uid
  *   __FAKE_DENY_WRITES ['collection']  → เขียนแล้ว permission-denied · __FAKE_DENY_GET ['collection/id']
  *   __FAKE_ERRORS    { collection: 'permission-denied' }  → onSnapshot ของ collection นั้น error
@@ -125,7 +126,7 @@
   }
   function collectionRef(cname){
     return { ...query(cname, { wheres: [], orders: [], lim: 0 }),
-      doc: id => docRef(cname, id || ('auto' + (++autoId))),
+      doc: id => docRef(cname, id || ('auto' + (++autoId)).padEnd(20, '0').slice(0, 20)),
       add: async data => { checkWrite(cname); const id = 'auto' + (++autoId); col(cname).set(id, mergeInto({}, data)); log('add', `${cname}/${id}`, data); notify(); return docRef(cname, id); } };
   }
   function docRef(cname, id){
@@ -195,7 +196,9 @@
     serverTimestamp: () => ({ __fv: 'serverTimestamp' }), delete: () => ({ __fv: 'delete' }) };
   firestore.Timestamp = { fromDate: d => new Ts(d.getTime()), now: () => new Ts(Date.now()) };
 
-  let fireUser = window.__FAKE_USER || null;
+  // claim จาก token ปลอม: __FAKE_CLAIMS = { uid: { lname, lpic } }
+  const withToken = u => u && Object.assign(u, { getIdTokenResult: async () => ({ claims: { ...((window.__FAKE_CLAIMS || {})[u.uid] || {}) } }) });
+  let fireUser = withToken(window.__FAKE_USER ? { ...window.__FAKE_USER } : null);
   const authListeners = [];
   const authNotify = () => setTimeout(() => authListeners.forEach(cb => cb(fireUser)), 0);
   const authObj = {
@@ -204,7 +207,7 @@
     signInWithCustomToken: async token => {
       window.__authCalls.custom++;
       if(!String(token).startsWith('fake-custom:')) throw Object.assign(new Error('bad token'), { code: 'auth/invalid-custom-token' });
-      fireUser = { uid: token.slice(12) }; authNotify();
+      fireUser = withToken({ uid: token.slice(12) }); authNotify();
       return { user: fireUser };
     },
     signOut: async () => { window.__authCalls.signOut++; fireUser = null; authNotify(); },

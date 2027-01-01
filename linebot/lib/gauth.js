@@ -61,9 +61,9 @@ export async function getAccessToken(env, fetchFn, now){
 }
 
 /** Firebase custom token (เซ็นด้วย key ของ service account เอง) — https://firebase.google.com/docs/auth/admin/create-custom-tokens */
-export async function mintCustomToken(env, uid, now){
+export async function mintCustomToken(env, uid, now, claims){
   const sa = parseSa(env.GOOGLE_SERVICE_ACCOUNT_JSON);
-  return signJwt(sa, { sub: sa.client_email, uid,
+  return signJwt(sa, { sub: sa.client_email, uid, ...(claims ? { claims } : {}),
     aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit' }, now);
 }
 

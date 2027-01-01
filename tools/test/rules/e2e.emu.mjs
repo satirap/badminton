@@ -59,8 +59,10 @@ const PATCH_JS = `;(function(){ const o = firebase.initializeApp; firebase.initi
   firebase.firestore().useEmulator('127.0.0.1', 8089); firebase.auth().useEmulator('http://127.0.0.1:9099', { disableWarnings: true }); return a; }; })();`;
 const LIFF_STUB = `window.liff = { init: async () => {}, isLoggedIn: () => true, isInClient: () => true, logout(){}, login(){},
   getIDToken: () => 'idtoken:' + window.__SUB, getDecodedIDToken: () => ({ exp: Date.now() / 1000 + 3600 }), isApiAvailable: () => false };`;
+const INVITEE = 'U' + 'e'.repeat(32);
+const PROFILE = { [INVITEE]: { name: 'ส้มโอ 🍊', picture: 'https://profile.line-scdn.net/test-pic' } };   // ชื่อ/รูปสมมุติจาก "LINE"
 const line = fakeFetch([['POST', /api\.line\.me\/oauth2\/v2\.1\/verify/, c => ({ json: { iss: 'https://access.line.me', aud: '1234567890',
-  sub: new URLSearchParams(c.body).get('id_token').split(':')[1], exp: Date.now() / 1000 + 600 } })]]);
+  sub: new URLSearchParams(c.body).get('id_token').split(':')[1], exp: Date.now() / 1000 + 600, ...(PROFILE[new URLSearchParams(c.body).get('id_token').split(':')[1]] || {}) } })]]);
 
 const browser = await chromium.launch();
 const cspViolations = [];
@@ -89,14 +91,17 @@ async function open(sub, sid = 'CUR', ctxOpts = {}){
   page.logs = logs; page.errors = errors;
   return page;
 }
-const booted = (page, sid = 'CUR') => page.waitForFunction(id => typeof _booted !== 'undefined' && _booted && session && session.id === id, sid, { timeout: 20000 });
+const booted = (page, sid = 'CUR') => page.waitForFunction(id => typeof _booted !== 'undefined' && _booted && session && (id === null || session.id === id), sid, { timeout: 20000 });
 const denied = page => page.logs.filter(l => /PERMISSION_DENIED|permission-denied|insufficient permissions/i.test(l));
 /** เส้นทาง go-live จริง: login → เห็น uid → เจ้าของสร้าง app_admins → โหลดหน้าใหม่ */
 async function loginAndGrant(page, sub, role){
   await page.click('#admin-toggle-btn');
   await page.click('#auth-body button[data-act="line"]');
-  await page.waitForSelector('#auth-body .auth-uid', { timeout: 15000 });
-  assert.equal(await page.locator('#auth-body .auth-uid').innerText(), 'line:' + sub);
+  await page.waitForFunction(() => document.getElementById('auth-body').innerText.includes('ยังไม่มีสิทธิ์'), null, { timeout: 15000 });
+  await page.evaluate(() => closeAuthSheet());
+  await page.click('#menu-btn');                              // ☰ → ข้อมูลระบบ (ที่เดียวที่เห็นรหัสบัญชี)
+  await page.click('#menu-body button[data-menu="sys"]');
+  assert.equal(await page.locator('#sys-body .auth-uid').innerText(), 'line:' + sub);
   if(!role) return;
   await seed('app_admins/line:' + sub, { role });
   await page.reload(); await booted(page);
@@ -176,7 +181,7 @@ async function adminOn(sid){
   await sleep(500);
   return page;
 }
-const pay = async (page, pid, type) => { await page.evaluate(() => switchSection('payment')); await page.click(`.player-card[data-player-id="${pid}"] .pay-btn-big.${type}`); };
+const pay = async (page, pid, type) => { await page.evaluate(() => { switchSection('payment'); setPayFilter('all'); }); await page.click(`.player-card[data-player-id="${pid}"] .pay-btn-big.${type}`); };
 // เหลือรอบเปิดรอบเดียว: ถ้ามีสองรอบ แอป (เดิม) จะสลับรอบเองระหว่างที่ยังมี write ค้าง
 await seed('payment_sessions/CUR', { ...CUR, status: 'complete', completedAt: new Date() });
 await seed('payment_sessions/CUR5', { ...CUR, dateDisplay: 'รอบทดสอบประวัติ', createdAt: new Date(Date.now() - 7200e3), updatedAt: new Date(Date.now() - 60e3),
@@ -404,6 +409,45 @@ await check('E16 start / ปิดรอบ / bulk close of 30 old rounds / undo
   const u = dec(await readDoc('payment_sessions/OLD29'));
   assert.deepEqual([u.collect, u.collectDoneBulk, u.collectDoneAt, u.players.length], [undefined, undefined, undefined, 2]);
   await A.context().close();
+});
+
+await check('E12 invite end to end (real SDK + real /api/auth claims + real rules): create → claim → approve → tick → revoke', async () => {
+  for(const id of ['CUR5', 'OPEN12']) await seed('payment_sessions/' + id, { ...CUR, status: 'complete', completedAt: new Date() });
+  await seed('app_admins/line:Usup', { role: 'admin', super: true, label: 'ต้นกล้า' });
+  const S = await open('Usup', null);
+  await S.click('#admin-toggle-btn'); await S.click('#auth-body button[data-act="line"]');
+  await S.waitForFunction(() => _adminMode && _super);
+  await S.click('#menu-btn'); await S.click('#menu-body button[data-menu="team"]');
+  await S.click('#team-body button[data-t="new"]'); await S.click('#invite-send');
+  await S.waitForSelector('#invite-new-body .invite-link');
+  const code = (await S.locator('#invite-new-body .invite-link').innerText()).split('invite=')[1];
+  await S.evaluate(() => closeInviteNew());
+  await seed('payment_sessions/OPEN12', { ...CUR, dateDisplay: 'รอบทดสอบเชิญ', createdAt: new Date() });
+
+  const N = await open(INVITEE, null);
+  await N.goto(origin + '/payment.html?invite=' + code);
+  await N.click('#invite-body button[data-inv="login"]');
+  await N.waitForSelector('#invite-body[data-state="waiting"]', { timeout: 15000 });
+  let inv = dec(await readDoc('staff_invites/' + code));
+  assert.deepEqual([inv.status, inv.claimedBy, inv.claimName, inv.claimPic], ['claimed', 'line:' + INVITEE, 'ส้มโอ 🍊', 'https://profile.line-scdn.net/test-pic']);
+  assert.equal(await N.evaluate(() => _role), '', 'an invite alone grants nothing');
+
+  await S.click(`#team-body [data-invite="${code}"] button[data-t="approve"]`);
+  await N.waitForSelector('#invite-body[data-state="done"]', { timeout: 15000 });
+  await N.waitForFunction(() => _cashierMode);
+  inv = dec(await readDoc('staff_invites/' + code));
+  const staff = dec(await readDoc('app_admins/line:' + INVITEE));
+  assert.deepEqual([inv.status, inv.approvedBy, staff.role, staff.label, staff.grantedBy, staff.inviteId], ['approved', 'line:Usup', 'cashier', 'ส้มโอ 🍊', 'line:Usup', code]);
+  const log = dec(await readDoc('role_log/' + staff.logId));
+  assert.deepEqual([log.by, log.target, log.role, log.prevRole], ['line:Usup', 'line:' + INVITEE, 'cashier', '']);
+
+  const revoke = `#team-body .team-row[data-uid="line:${INVITEE}"] button[data-t="revoke"]`;
+  await S.click(revoke); await S.click(revoke);
+  await until(async () => dec(await readDoc('app_admins/line:' + INVITEE)).role === 'member', 'revoked');
+  await S.waitForFunction(id => !document.querySelector(`#team-body .team-row[data-uid="${id}"]`), 'line:' + INVITEE);
+  assert.equal(await N.evaluate(() => db.collection('payment_sessions').doc('OPEN12').update({ players: [] }).then(() => 'ok', e => e.code)), 'permission-denied');
+  assert.deepEqual(S.errors.concat(N.errors), []);
+  await S.context().close(); await N.context().close();
 });
 
 await browser.close(); server.close();

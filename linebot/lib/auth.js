@@ -7,6 +7,16 @@ import { mintCustomToken } from './gauth.js';
 
 const DEFAULT_ORIGIN = 'https://satirap.github.io';
 const MAX_BODY = 8192;
+const PICTURE_PREFIX = 'https://profile.line-scdn.net/';   // host เดียวกับที่ CSP ของ payment.html อนุญาต
+
+/** ชื่อ/รูปจาก ID token ที่ LINE ยืนยันแล้ว → claim ใน custom token (rules ใช้ตรวจคำขอเข้าทีม · พิมพ์เองไม่ได้)
+ *  ตัดชื่อที่ 60 ตัวอักษร · รูปต้องเป็น https จาก profile.line-scdn.net และไม่ยาวเกิน (claim รวมจำกัด ~1000 ไบต์) */
+function profileClaims(c){
+  const lname = typeof c.name === 'string' ? Array.from(c.name).slice(0, 60).join('') : '';
+  const pic = c.picture;
+  const lpic = typeof pic === 'string' && pic.length <= 500 && pic.startsWith(PICTURE_PREFIX) ? pic : '';
+  return { lname, lpic };
+}
 
 export async function handleAuthRequest(request, env, { fetchFn, now = Date.now() }){
   const allowed = env.ALLOWED_ORIGIN || DEFAULT_ORIGIN;
@@ -40,6 +50,6 @@ export async function handleAuthRequest(request, env, { fetchFn, now = Date.now(
      || !(Number(claims.exp) * 1000 > now) || !/^[A-Za-z0-9_-]{1,100}$/.test(claims.sub || ''))
     return reply(401, { error: 'claims' });
 
-  try{ return reply(200, { token: await mintCustomToken(env, `line:${claims.sub}`, now) }); }
+  try{ return reply(200, { token: await mintCustomToken(env, `line:${claims.sub}`, now, profileClaims(claims)) }); }
   catch(e){ return reply(500, { error: 'sign' }); }
 }

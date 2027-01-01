@@ -31,7 +31,7 @@ test('valid ID token -> only {token}, a correctly signed Firebase custom token f
   const [h, c, sig] = body.token.split('.');
   assert.deepEqual(part(h), { alg: 'RS256', typ: 'JWT', kid: 'kid1' });
   const email = 'bot@example.iam.gserviceaccount.com';
-  assert.deepEqual(part(c), { iss: email, sub: email, uid: 'line:Utest0001', iat: NOW / 1000, exp: NOW / 1000 + 3600,
+  assert.deepEqual(part(c), { iss: email, sub: email, uid: 'line:Utest0001', claims: { lname: 'ชื่อทดสอบ', lpic: '' }, iat: NOW / 1000, exp: NOW / 1000 + 3600,
     aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit' });
   assert.ok(crypto.verify('sha256', Buffer.from(`${h}.${c}`), SA.publicKey, Buffer.from(sig, 'base64url')), 'signature');
 });
@@ -81,6 +81,34 @@ test('bad body 400 · missing config 503 · LINE down 502', async () => {
   assert.equal((await call({}, fakeFetch([]), { ...ENV, LINE_LOGIN_CHANNEL_ID: '' })).status, 503);
   assert.equal((await call({}, fakeFetch([]), { LINE_LOGIN_CHANNEL_ID: CHANNEL })).status, 503);
   assert.equal((await call({}, fakeFetch([]))).status, 502);
+});
+
+/* ── 5.9 AUTH-T1: ชื่อ/รูป LINE จาก ID token ที่ยืนยันแล้ว ── */
+const claimsOf = async (extra, body) => {
+  const res = await call({ body: body || { idToken: 'id.token.x' } }, line({ ...CLAIMS, ...extra }));
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.deepEqual(Object.keys(out), ['token'], 'profile is only inside the signed token');
+  return part(out.token.split('.')[1]).claims;
+};
+const PIC = 'https://profile.line-scdn.net/test-picture';
+
+test('AUTH-T1 lname/lpic come from the verified ID token, never from the request body', async () => {
+  assert.deepEqual(await claimsOf({ name: 'ปลาทู', picture: PIC }, { idToken: 'id.token.x', name: 'ต้นกล้า', lname: 'ต้นกล้า', picture: 'https://profile.line-scdn.net/other' }),
+    { lname: 'ปลาทู', lpic: PIC });
+  assert.deepEqual(await claimsOf({ name: undefined, picture: undefined }), { lname: '', lpic: '' });
+  assert.deepEqual(await claimsOf({ name: 5, picture: { a: 1 } }), { lname: '', lpic: '' });
+});
+
+test('AUTH-T1 lname is cut to 60 characters without breaking emoji', async () => {
+  const { lname } = await claimsOf({ name: '🏸'.repeat(70) });
+  assert.equal(lname, '🏸'.repeat(60));
+});
+
+test('AUTH-T1 a picture from any other host (or not https, or too long) is dropped', async () => {
+  for(const picture of ['https://evil.example.test/x.png', 'http://profile.line-scdn.net/x', 'https://profile.line-scdn.net.evil.example.test/x',
+    'https://sprofile.line-scdn.net/x', PIC + 'x'.repeat(600), 'javascript:alert(1)'])
+    assert.equal((await claimsOf({ picture })).lpic, '', picture.slice(0, 60));
 });
 
 test('api/auth logs method and status only', async () => {
