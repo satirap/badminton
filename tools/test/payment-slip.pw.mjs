@@ -1,4 +1,4 @@
-// เทสต์ payment.html (5.5.0) ด้วย Playwright — ทุกอย่างจำลอง: สำเนา temp + fake Firebase + บล็อก network ภายนอกทั้งหมด
+// เทสต์ payment.html (5.7.0) ด้วย Playwright — ทุกอย่างจำลอง: สำเนา temp + fake Firebase + บล็อก network ภายนอกทั้งหมด
 // ใช้: node tools/test/payment-slip.pw.mjs   (ต้องมี playwright + chromium ในเครื่อง)
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -19,6 +19,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pay-test-'));
 for(const f of fs.readdirSync(repo)){
   if(/\.(html|png|jpe?g|svg)$/i.test(f)) fs.copyFileSync(path.join(repo, f), path.join(tmp, f));
 }
+// AUTH_URL ใน repo เว้นว่างจนกว่าจะรู้ URL จริง → สำเนาเทสต์ชี้ไป host ปลอม
+const AUTH_URL = 'https://bot.example.test/api/auth';
+const payTmp = path.join(tmp, 'payment.html');
+const paySrc = fs.readFileSync(payTmp, 'utf8');
+if(!/const AUTH_URL = '[^']*';/.test(paySrc)) throw new Error('AUTH_URL marker missing');
+fs.writeFileSync(payTmp, paySrc.replace(/const AUTH_URL = '[^']*';/, `const AUTH_URL = '${AUTH_URL}';`));
 const mime = { '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
   const f = path.join(tmp, decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'payment.html');
@@ -53,8 +59,27 @@ const ALIAS = (names, extra = {}) => ({ [NKEY]: { names, label: SENDER, updatedA
 
 /* ── harness ── */
 const results = [];
-async function open(db, { auth = 'ok', errors = {}, admin = true, phone = false } = {}){
+const userOf = role => ({ uid: 'line:U' + role });
+// LIFF ปลอม: สถานะอยู่ใน sessionStorage (อยู่รอดข้าม redirect) · login() = กลับมาหน้าเดิมแบบ login แล้ว
+const LIFF_STUB = `(() => {
+  const o = window.__LIFF || {};
+  const on = () => sessionStorage.getItem('fake_liff') === '1';
+  window.__liffCalls = { init: 0, login: [], logout: 0 };
+  window.liff = {
+    init: async () => { window.__liffCalls.init++; }, ready: Promise.resolve(),
+    isLoggedIn: on, isInClient: () => !!o.inClient,
+    login: a => { sessionStorage.setItem('fake_liff_login', a.redirectUri); sessionStorage.setItem('fake_liff', '1'); location.href = a.redirectUri; },
+    logout: () => { window.__liffCalls.logout++; sessionStorage.removeItem('fake_liff'); },
+    getIDToken: () => (on() && !o.noIdToken ? 'fake-id-token' : null),
+    getDecodedIDToken: () => (on() ? { exp: Date.now() / 1000 + (o.expired && !sessionStorage.getItem('fake_liff_login') ? -10 : 3600) } : null),
+    getContext: () => null, isApiAvailable: () => false,
+  };
+})();`;
+async function open(db, { errors = {}, admin = true, role = admin ? 'admin' : null, user,
+  liff = {}, liffOn = false, authStatus = 200, authUid = userOf('admin').uid,
+  denyWrites, denyGet, draft, legacyPin = false, phone = false } = {}){
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true } : {});
+  const authPosts = [];
   const page = await ctx.newPage();
   const dialogs = [];
   page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
@@ -65,19 +90,35 @@ async function open(db, { auth = 'ok', errors = {}, admin = true, phone = false 
     if(/gstatic\.com$/.test(u.hostname) && /\/firebasejs\//.test(u.pathname))
       return route.fulfill({ contentType: 'application/javascript', body: FAKE });
     if(/static\.line-scdn\.net$/.test(u.hostname))
-      return route.fulfill({ contentType: 'application/javascript', body:
-        'window.liff={init:()=>Promise.resolve(),isLoggedIn:()=>false,login(){},ready:Promise.resolve(),isInClient:()=>false,getContext:()=>null,isApiAvailable:()=>false};' });
+      return route.fulfill({ contentType: 'application/javascript', body: LIFF_STUB });
+    if(route.request().url() === AUTH_URL){
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' };
+      if(route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      authPosts.push(route.request().postDataJSON());
+      return route.fulfill({ status: authStatus, headers: cors, contentType: 'application/json',
+        body: JSON.stringify(authStatus === 200 ? { token: 'fake-custom:' + authUid } : { error: 'x' }) });
+    }
     blocked.push(u.host);
     if(/(^|\.)googleapis\.com$/.test(u.hostname) && !/^fonts\./.test(u.hostname)) forbidden.push(route.request().url());
     return route.abort();
   });
-  await page.addInitScript(({ db, auth, errors, admin }) => {
-    window.__FAKE_DB = db; window.__FAKE_AUTH = auth; window.__FAKE_ERRORS = errors;
-    try{ if(admin) sessionStorage.setItem('payment_admin_ok', '1'); localStorage.clear(); }catch(e){}
-  }, { db, auth, errors, admin });
+  if(role) db = { ...db, app_admins: { [userOf(role).uid]: { role }, ...(db.app_admins || {}) } };
+  const who = user !== undefined ? user : role ? userOf(role) : null;
+  await page.addInitScript(o => {
+    window.__FAKE_DB = o.db; window.__FAKE_ERRORS = o.errors; window.__FAKE_USER = o.who;
+    window.__LIFF = o.liff;
+    window.__FAKE_DENY_WRITES = o.denyWrites; window.__FAKE_DENY_GET = o.denyGet;
+    try{
+      localStorage.clear();
+      if(o.liffOn && !sessionStorage.getItem('fake_liff_init')){ sessionStorage.setItem('fake_liff', '1'); sessionStorage.setItem('fake_liff_init', '1'); }
+      if(o.draft) localStorage.setItem('payment_draft', JSON.stringify(o.draft));
+      if(o.legacyPin) sessionStorage.setItem('payment_admin_ok', '1');
+    }catch(e){}
+  }, { db, errors, who, liff, liffOn, denyWrites, denyGet, draft, legacyPin });
   await page.goto(base + '/payment.html');
-  await page.waitForFunction(() => document.querySelector('#slip-banner') !== null && typeof session !== 'undefined' && session !== null);
+  await page.waitForFunction(() => document.querySelector('#slip-banner') !== null && typeof session !== 'undefined' && session !== null && _booted);
   page.dialogs = dialogs;
+  page.authPosts = authPosts;
   page.close2 = () => ctx.close();
   return page;
 }
@@ -152,7 +193,7 @@ await test('3 cash deposit: flag + 💵 writes slip status cash + alias cashColl
   const ws = await writes(page);
   const sl = txOn(ws, 'slip_payments/T3')[0].data;
   eq(Object.keys(sl).sort(), ['cashMarkedAt', 'cashMarkedBy', 'cashSessionId', 'status']);
-  eq([sl.status, sl.cashSessionId, sl.cashMarkedBy], ['cash', 'S1', 'fake-uid-1']);
+  eq([sl.status, sl.cashSessionId, sl.cashMarkedBy], ['cash', 'S1', 'line:Uadmin']);
   const al = ws.find(w => w.path.startsWith('slip_aliases/'));
   eq(al.path, 'slip_aliases/' + NKEY); eq(al.merge, true);
   eq(Object.keys(al.data).sort(), ['cashCollector', 'label', 'updatedAt']); eq(al.data.cashCollector, true);
@@ -223,19 +264,20 @@ await test('7 picked total != slip amount -> confirm dialog text', async () => {
 });
 
 /* ════════ 8. auth ════════ */
-await test('8a auth fails -> page still boots and the list renders', async () => {
+await test('8a no user -> member view boots and the list renders', async () => {
   const db = { payment_sessions: obj([CUR_OTHER()]), slip_payments: {}, slip_aliases: {} };
-  const page = await open(db, { auth: 'fail' });
+  const page = await open(db, { role: null });
   await wait(page, () => document.querySelectorAll('#player-list-mini .player-list-item').length === 2);
+  ok(!await page.evaluate(() => document.body.classList.contains('admin-mode')), 'not admin');
   ok(!(page.__errs || []).length, 'no page errors: ' + (page.__errs || []));
   await page.close2();
 });
-await test('8b permission-denied on slip listener -> banner shows uid text', async () => {
+await test('8b permission-denied on slip listener -> banner text', async () => {
   const db = { payment_sessions: obj([CUR_OTHER()]), slip_payments: {}, slip_aliases: {} };
   const page = await open(db, { errors: { slip_payments: 'permission-denied' } });
   await wait(page, () => document.getElementById('slip-perm').style.display === 'block');
-  const t = await page.locator('#slip-perm').innerText();
-  ok(t.includes('เครื่องนี้ยังไม่ได้ลงทะเบียน admin') && t.includes('fake-uid-1'), t);
+  const t = await page.evaluate(() => document.getElementById('slip-perm').textContent);
+  ok(t.includes('บัญชีนี้อ่านสลิปไม่ได้') && t.includes('app_admins/<uid>'), t);
   await page.close2();
 });
 
@@ -610,10 +652,10 @@ await test('56-P12 OWNER RULE: non-admin sees no "จ่ายโดย", no "�
   for(const bad of ['จ่ายโดย', 'โอนรวมกับ', 'pc-payer', 'openPayerModal']) ok(!html.includes(bad), 'leak: ' + bad);
   ok(!/รวม \d+ คน/.test(await page.evaluate(() => document.getElementById('player-table').innerText)), 'no group total');
   ok(!(await page.evaluate(() => document.getElementById('player-table').innerHTML)).includes('👤'), 'no 👤 button on cards');
-  await page.evaluate(() => { _adminMode = true; applyAdminMode(); });
+  await page.evaluate(() => { _role = 'admin'; applyAdminMode(); });
   const t = await page.locator('#player-table').innerText();
   ok(t.includes('จ่ายโดย ชมพู่') && t.includes('รวม 2 คน'), 'admin sees it');
-  await page.evaluate(() => { _adminMode = false; applyAdminMode(); });
+  await page.evaluate(() => { _role = ''; applyAdminMode(); });
   ok(!(await page.locator('#player-table').innerText()).includes('จ่ายโดย'), 'hidden again after lock');
   await page.close2();
 });
@@ -819,13 +861,258 @@ await test('QA5 savePayerModal is a targeted transaction on the fresh cloud copy
   await page.close2();
 });
 
-await test('S3/U4 wording: payer modal says "แสดงเฉพาะในโหมดแอดมิน", never "เฉพาะแอดมินเห็น"', async () => {
+await test('S3/U4 wording: payer modal says it is not secret, never "เฉพาะแอดมินเห็น"', async () => {
   const page = await openGrp();
   await wait(page, () => session.id === 'CUR');
   const t = await page.evaluate(() => document.getElementById('payer-modal').innerText + document.body.innerHTML);
-  ok(t.includes('แสดงเฉพาะในโหมดแอดมิน'), 'honest label');
+  ok(t.includes('ไม่แสดงบนหน้าสมาชิก · ไม่ใช่ความลับ'), 'honest label');
   ok(!t.includes('เฉพาะแอดมินเห็น'), 'misleading label gone');
   await page.close2();
+});
+
+/* ════════ 5.7: login แอดมิน / คนเก็บเงิน / สมาชิก ════════ */
+const CUR57 = () => sess('CUR', 0, 'open', [P('ฟ้าใส'), P('เอกชัย')], { priceOverride: 120, priceOverrideManual: true, memberEstimate: 2,
+  courts: [{ name: '3', hours: 1 }], courtRate: 220, shuttlePrice: 75, shuttleCount: 0, billFinalAt: null });
+const DB57 = (extra = []) => ({ payment_sessions: obj([CUR57(), ...extra]), slip_payments: {}, slip_aliases: {} });
+const DONE57 = () => sess('DONE', 5, 'complete', [P('ปลาทู', { cash: true })]);
+const toastText = page => page.evaluate(() => document.getElementById('toast').textContent);
+const bodyHas = (page, c) => page.evaluate(c => document.body.classList.contains(c), c);
+const privateReads = page => page.evaluate(() => window.__reads.filter(r => /^(slip_|pool_state|shuttle_stock)/.test(r.path)));
+
+await test('P-A1 PIN is gone from the source; old sessionStorage flag grants nothing', async () => {
+  const src = fs.readFileSync(path.join(repo, 'payment.html'), 'utf8');
+  for(const w of ['ADMIN_PIN', 'requireAdminPin', "'9998'", 'signInAnonymously']) ok(!src.includes(w), w + ' still in source');
+  eq(src.split('\n').filter(l => l.includes('payment_admin_ok')).length, 1, 'only the cleanup line');
+  const page = await open(DB57(), { role: null, legacyPin: true });
+  ok(!await bodyHas(page, 'admin-mode'), 'no admin-mode');
+  eq(await page.evaluate(() => sessionStorage.getItem('payment_admin_ok')), null, 'flag removed');
+  await page.close2();
+});
+
+await test('P-A2 member boot writes nothing and reads no private data', async () => {
+  const page = await open(DB57([DONE57()]), { role: null });
+  await sleep(2500);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await sleep(500);
+  eq(await writes(page), [], 'no writes');
+  eq(page.dialogs, [], 'no dialogs');
+  eq(await privateReads(page), []);
+  eq(await page.evaluate(() => window.__reads.filter(r => r.path.startsWith('app_admins'))), []);
+  await page.close2();
+});
+
+await test('P-A3 member taps 🔒 -> LINE login sheet, no PIN prompt; boot never touches LIFF or /api/auth', async () => {
+  const page = await open(DB57(), { role: null });
+  await page.click('#admin-toggle-btn');
+  ok(await page.locator('#auth-modal').isVisible());
+  ok((await page.locator('#auth-body').innerText()).includes('เข้าสู่ระบบด้วย LINE'));
+  eq(page.dialogs, []);
+  eq([await page.evaluate(() => window.__liffCalls.init), page.authPosts], [0, []]);
+  await page.close2();
+});
+
+const tapLogin = async page => { await page.click('#admin-toggle-btn'); await page.click('#auth-body button[data-act="line"]'); };
+const seedRole = (page, uid, role) => page.evaluate(([u, r]) => db.collection('app_admins').doc(u).set({ role: r }), [uid, role]);
+
+await test('P-A4 not logged in to LINE: liff.login redirect, then the page finishes sign-in by itself -> admin', async () => {
+  // หลัง redirect fake DB ถูกสร้างใหม่ → seed role doc ตั้งแต่แรก
+  const db = { ...DB57(), app_admins: { 'line:Uadmin': { role: 'admin' } } };
+  const page = await open(db, { role: null });
+  await tapLogin(page);
+  await wait(page, () => typeof _booted !== 'undefined' && _booted && document.body.classList.contains('admin-mode'));
+  eq(page.authPosts, [{ idToken: 'fake-id-token' }]);
+  eq(await page.evaluate(() => sessionStorage.getItem('fake_liff_login')), base + '/payment.html');
+  eq(await page.evaluate(() => [sessionStorage.getItem('payment_line_login'), window.__authCalls.custom]), [null, 1]);
+  ok(!await page.locator('#auth-modal').isVisible(), 'sheet closed');
+  await page.close2();
+});
+
+await test('P-A5 already logged in to LINE (in-app): sign in -> admin mode, slip listener, toast', async () => {
+  const page = await open(DB57(), { role: null, liffOn: true, liff: { inClient: true } });
+  await seedRole(page, 'line:Uadmin', 'admin');
+  await tapLogin(page);
+  await wait(page, () => document.body.classList.contains('admin-mode'));
+  ok(await page.evaluate(() => window.__reads.some(r => r.path === 'slip_payments' && r.kind === 'listen')));
+  eq(await toastText(page), '🔓 เข้าสู่ระบบแล้ว · แอดมิน');
+  eq(await page.evaluate(() => window.__liffCalls.login.length), 0);
+  await page.close2();
+});
+
+await test('P-A5b signing in as cashier -> cashier mode', async () => {
+  const page = await open(DB57(), { role: null, liffOn: true, authUid: 'line:Ucashier' });
+  await seedRole(page, 'line:Ucashier', 'cashier');
+  await tapLogin(page);
+  await wait(page, () => document.body.classList.contains('cashier-mode'));
+  ok(!await bodyHas(page, 'admin-mode'));
+  await page.close2();
+});
+
+await test('P-A5c first login without a role doc -> sheet shows the uid to copy', async () => {
+  const page = await open(DB57(), { role: null, liffOn: true, authUid: 'line:Unew' });
+  await tapLogin(page);
+  await wait(page, () => document.querySelector('#auth-body .auth-uid'));
+  eq(await page.locator('#auth-body .auth-uid').innerText(), 'line:Unew');
+  ok(!await bodyHas(page, 'admin-mode') && !await bodyHas(page, 'cashier-mode'));
+  await page.close2();
+});
+
+await test('P-A6 user without a role: sees uid, no admin mode, cannot write', async () => {
+  const page = await open(DB57(), { role: null, user: { uid: 'line:Unorole' } });
+  await page.click('#admin-toggle-btn');
+  const t = await page.locator('#auth-body').innerText();
+  ok(t.includes('ยังไม่ได้รับสิทธิ์') && t.includes('line:Unorole'), t);
+  ok(!await bodyHas(page, 'admin-mode') && !await bodyHas(page, 'cashier-mode'));
+  await page.evaluate(() => { togglePay('p_ฟ้าใส', 'cash'); return cloudSync(); });
+  await sleep(1200);
+  eq(await writes(page), []);
+  await page.close2();
+});
+
+await test('P-A7 cashier: ticks in the open session only; no delete/complete/history/slips', async () => {
+  const db = DB57([DONE57()]);
+  const before = db.payment_sessions.CUR;
+  const page = await open(db, { role: 'cashier' });
+  ok(await bodyHas(page, 'cashier-mode') && !await bodyHas(page, 'admin-mode'));
+  ok(await page.locator('#section-payment').isVisible(), 'payment section');
+  await sleep(1200);
+  eq(await writes(page), [], 'no write before a tick');
+  await page.locator('.player-card[data-player-id="p_ฟ้าใส"] .pay-btn-big.cash').click();
+  await wait(page, () => window.__writes.length > 0);
+  await sleep(1200);
+  const ws = await writes(page);
+  eq([ws.length, ws[0].op, ws[0].path, ws[0].merge], [1, 'set', 'payment_sessions/CUR', true]);
+  eq(ws[0].data.players, before.players.map(p => p.name === 'ฟ้าใส' ? { ...p, cash: true } : p), 'only that cash flag changed');
+  // dump ให้เทสต์ rules R9 เล่นซ้ำกับ emulator (rules จริงต้องยอมรับ payload จริงของแอป)
+  fs.mkdirSync(path.join(repo, '_test'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '_test/replay-cashier.json'), JSON.stringify({ before, write: ws[0].data }));
+  for(const sel of ['.pc-del', '#btn-complete', '#slip-banner', '.pc-payer-btn'])
+    eq(await page.locator(sel).evaluateAll(els => els.filter(e => e.offsetParent !== null).length), 0, sel + ' visible');
+  await page.evaluate(() => { deletePlayer('p_ฟ้าใส'); completeSession(); clearMemberSelection(); toggleBillLock(); switchTab('history'); });
+  eq(await toastText(page), '🔒 ต้องเข้าสู่ระบบแอดมินก่อน');
+  ok(!await page.locator('#view-history').isVisible());
+  eq(page.dialogs, []);
+  eq((await writes(page)).length, 1, 'still one write');
+  eq(await privateReads(page), []);
+  ok(!await page.evaluate(() => window.__reads.some(r => r.path === 'payment_sessions' && !(r.wheres || []).some(w => w[0] === 'status' && w[2] === 'open'))), 'no history query');
+  await page.close2();
+});
+
+await test('P-A8 cashier with no open session: nothing to tick, never creates a doc', async () => {
+  const page = await open({ payment_sessions: obj([DONE57()]) }, { role: 'cashier' });
+  eq(await page.locator('.pay-btn-big').count(), 0);
+  await page.evaluate(() => cloudSync());
+  eq(await writes(page), []);
+  await page.close2();
+});
+
+await test('P-A9 cashier write denied: toast + ⚠️ label, no page errors', async () => {
+  const page = await open(DB57(), { role: 'cashier', denyWrites: ['payment_sessions'] });
+  await page.locator('.player-card[data-player-id="p_ฟ้าใส"] .pay-btn-big.cash').click();
+  await wait(page, () => document.getElementById('toast').textContent.includes('บันทึกไม่ได้'));
+  ok((await page.locator('#autosave-label').innerText()).includes('⚠️'));
+  eq(page.__errs || [], []);
+  await page.close2();
+});
+
+await test('P-A10 admin signs out: locked view, slip listener gone', async () => {
+  const page = await open(DB57());
+  await page.evaluate(() => switchSection('payment'));
+  await page.click('#admin-toggle-btn');
+  await page.click('#auth-body button[data-act="signout"]');
+  await wait(page, () => !document.body.classList.contains('admin-mode'));
+  eq(await page.evaluate(() => [currentSection, _slipUnsub, _slipAliasUnsub]), ['members', null, null]);
+  eq(await toastText(page), 'ออกจากระบบแล้ว');
+  await page.close2();
+});
+
+await test('P-A11 admin "view as member" is cosmetic: pending saves still go through', async () => {
+  const page = await open(DB57());
+  await page.click('#admin-toggle-btn');
+  await page.click('#auth-body button[data-act="viewas"]');
+  ok(!await bodyHas(page, 'admin-mode'));
+  await page.evaluate(() => { window.__writes.length = 0; return cloudSync(); });
+  eq((await writes(page)).map(w => w.path), ['payment_sessions/CUR']);
+  await page.click('#admin-toggle-btn');
+  await page.click('#auth-body button[data-act="viewas"]');
+  ok(await bodyHas(page, 'admin-mode'));
+  await page.close2();
+});
+
+await test('P-A12 delete history: admin confirm only (no prompt); member cannot', async () => {
+  const del = page => page.evaluate(() => deleteSession('DONE', document.createElement('button')));
+  const page = await open(DB57([DONE57()]));
+  await sleep(500); await page.evaluate(() => window.__writes.length = 0);
+  await del(page);
+  eq(page.dialogs.length, 1); ok(page.dialogs[0].startsWith('ลบประวัตินี้'), page.dialogs[0]);
+  eq((await writes(page)).filter(w => w.op === 'delete').map(w => w.path), ['payment_sessions/DONE']);
+  await page.close2();
+  const m = await open(DB57([DONE57()]), { role: null });
+  await del(m);
+  eq(await writes(m), []); eq(m.dialogs, []);
+  ok((await toastText(m)).includes('ต้องเข้าสู่ระบบแอดมิน'));
+  await m.close2();
+});
+
+await test('P-A13 login failures: api error / no ID token -> Thai toast, stays signed out', async () => {
+  for(const [opts, expected] of [[{ authStatus: 401 }, 'auth-api/401'], [{ liff: { noIdToken: true } }, 'openid']]){
+    const page = await open(DB57(), { role: null, liffOn: true, ...opts });
+    await page.click('#admin-toggle-btn');
+    await page.click('#auth-body button[data-act="line"]');
+    await wait(page, e => document.getElementById('toast').textContent.includes(e), expected);
+    ok(!await bodyHas(page, 'admin-mode'));
+    eq(await page.evaluate(() => window.__authCalls.custom), 0);
+    ok((await page.locator('#auth-body').innerText()).includes('เข้าสู่ระบบด้วย LINE'), 'can retry');
+    await page.close2();
+  }
+});
+
+await test('P-A13b expired ID token in an external browser -> logout, fresh LINE login', async () => {
+  const page = await open({ ...DB57(), app_admins: { 'line:Uadmin': { role: 'admin' } } }, { role: null, liffOn: true, liff: { expired: true } });
+  await page.click('#admin-toggle-btn');
+  await page.click('#auth-body button[data-act="line"]');
+  await wait(page, () => typeof _booted !== 'undefined' && _booted && document.body.classList.contains('admin-mode'));
+  ok(await page.evaluate(() => !!sessionStorage.getItem('fake_liff_login')), 'went through liff.login again');
+  await page.close2();
+});
+
+await test('P-A13c empty AUTH_URL sends nothing', async () => {
+  const original = fs.readFileSync(payTmp, 'utf8');
+  fs.writeFileSync(payTmp, original.replace(`const AUTH_URL = '${AUTH_URL}';`, "const AUTH_URL = '';"));
+  try{
+    const page = await open(DB57(), { role: null, liffOn: true });
+    await page.click('#admin-toggle-btn');
+    await page.click('#auth-body button[data-act="line"]');
+    await wait(page, () => document.getElementById('toast').textContent.includes('AUTH_URL'));
+    eq(page.authPosts, []);
+    await page.close2();
+  }finally{ fs.writeFileSync(payTmp, original); }
+});
+
+await test('P-A14 member with a stale draft of a closed session: permission-denied -> fresh session', async () => {
+  const today = iso(0);
+  const page = await open({ payment_sessions: obj([DONE57()]) }, { role: null, denyGet: ['payment_sessions/DONE'],
+    draft: { id: 'DONE', date: today, dateDisplay: today, status: 'open', players: [{ id: 'x', name: 'เก่า' }] } });
+  eq(await page.evaluate(() => [session.id, session.players.length]), [null, 0]);
+  eq(page.__errs || [], []);
+  await page.close2();
+});
+
+await test('P-A15 hostile uid is shown as text only; a non-LINE (old anonymous) user is signed out', async () => {
+  const evil = 'line:<img src=x onerror=window.__x=1>';
+  const page = await open(DB57(), { role: null, user: { uid: evil } });
+  await page.click('#admin-toggle-btn');
+  await sleep(200);
+  ok((await page.locator('#auth-body').innerText()).includes(evil));
+  eq(await page.locator('#auth-body img').count(), 0);
+  eq(await page.evaluate(() => window.__x), undefined);
+  await page.close2();
+  const old = await open(DB57(), { role: null, user: { uid: 'oldAnonUid' } });
+  await wait(old, () => window.__authCalls.signOut === 1);
+  await old.close2();
 });
 
 await test('11 no request ever reached Firestore/Google APIs (all outside network blocked)', async () => {

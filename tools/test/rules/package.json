@@ -1,0 +1,14 @@
+{
+  "name": "badminton-rules-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pretest": "node ../payment-slip.pw.mjs",
+    "test": "firebase emulators:exec --only firestore,auth --project demo-badminton \"node --test rules.test.mjs && node e2e.emu.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase": "^10.14.1",
+    "firebase-tools": "^13.35.1"
+  }
+}

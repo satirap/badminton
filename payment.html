@@ -112,9 +112,9 @@ body.admin-mode .admin-only-inline{display:inline-flex !important}
 body.admin-mode #pool-view-only-hint{display:none}
 
 /* ── ล็อกอยู่ (ไม่ใช่ admin): ปุ่มเมนูทุกปุ่มกดไม่ได้ + ซ่อนหน้า ประวัติ/กองกลาง/สต็อก ──
-   เหลือกดได้แค่ 🔒 (ปลดล็อก) กับ version badge (รีเฟรช) */
+   เหลือกดได้แค่ 🔒 (เข้าสู่ระบบ) กับ version badge (รีเฟรช) */
 body:not(.admin-mode) .header-btn-row .history-icon-btn,
-body:not(.admin-mode) .sub-tab{opacity:.4;pointer-events:none;filter:grayscale(1)}
+body:not(.admin-mode):not(.cashier-mode) .sub-tab{opacity:.4;pointer-events:none;filter:grayscale(1)}
 body:not(.admin-mode) #view-history,
 body:not(.admin-mode) #view-pool,
 body:not(.admin-mode) #view-stock{display:none !important}
@@ -122,7 +122,7 @@ body:not(.admin-mode) #view-stock{display:none !important}
 /* ── Lock collect view (รายชื่อ / คำนวณราคา / รับเงิน) เมื่อ NOT admin ── */
 body:not(.admin-mode) #section-members,
 body:not(.admin-mode) #section-price,
-body:not(.admin-mode) #section-payment{
+body:not(.admin-mode):not(.cashier-mode) #section-payment{
   pointer-events:none;
   user-select:text; /* ยังเลือก text ได้เพื่อ copy */
 }
@@ -135,13 +135,19 @@ body:not(.admin-mode) #section-price input,
 body:not(.admin-mode) #section-price button,
 body:not(.admin-mode) #section-price select,
 body:not(.admin-mode) #section-price textarea,
-body:not(.admin-mode) #section-payment input,
-body:not(.admin-mode) #section-payment button,
-body:not(.admin-mode) #section-payment select,
-body:not(.admin-mode) #section-payment textarea{
+body:not(.admin-mode):not(.cashier-mode) #section-payment input,
+body:not(.admin-mode):not(.cashier-mode) #section-payment button,
+body:not(.admin-mode):not(.cashier-mode) #section-payment select,
+body:not(.admin-mode):not(.cashier-mode) #section-payment textarea{
   opacity:0.65;
   cursor:default !important;
 }
+body.cashier-mode .pc-del,
+body.cashier-mode #btn-complete,
+body.cashier-mode #slip-banner{display:none !important}
+#auth-body .auth-text{font-size:15px;line-height:1.5;word-break:break-word}
+#auth-body .auth-uid{margin-top:10px;padding:10px;border-radius:10px;background:var(--input);font-family:'IBM Plex Mono',monospace;font-size:13px;word-break:break-all;user-select:all}
+#auth-body .slip-actions button{min-height:44px}
 /* Hint banner for collect view */
 #collect-lock-hint{
   display:none;
@@ -1570,7 +1576,6 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 .slip-actions button:disabled{opacity:.45;cursor:default}
 .slip-sess{margin-top:10px}
 .slip-sess-head{font-size:12px;font-weight:700;color:var(--ink)}
-.slip-uid{margin-top:8px;font-size:11px;color:var(--mute-aa);word-break:break-all;text-align:center}
 .slip-perm{display:none;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:700;word-break:break-all}
 .slip-actions button[data-act=cash]{color:var(--ink)}
 .bill-lock-btn{margin-top:8px;font:inherit;font-size:13px;font-weight:700;padding:8px 12px;min-height:44px;border-radius:10px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--ink)}
@@ -1591,7 +1596,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
         <div class="brand">ก๊วนอยากตี<span>ต้องได้ตี</span></div>
         <div class="brand-sub">App ช่วยหารค่าคอร์ท</div>
       </div>
-      <button class="admin-toggle-btn" id="admin-toggle-btn" onclick="toggleAdminMode()" title="Admin Mode">🔒</button>
+      <button class="admin-toggle-btn" id="admin-toggle-btn" onclick="toggleAdminMode()" title="เข้าสู่ระบบแอดมิน/คนเก็บเงิน">🔒</button>
     </div>
     <div class="header-btn-row">
       <button class="history-icon-btn" onclick="switchTab('history')" title="ประวัติการเก็บเงิน">📋 ประวัติ</button>
@@ -1618,7 +1623,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 
     <!-- ── Lock hint สำหรับ non-admin ── -->
     <div id="collect-lock-hint">
-      🔒 โหมดดูอย่างเดียว · กดไอคอน 🔒 ที่หัวเพื่อปลดล็อก
+      🔒 โหมดดูอย่างเดียว · แอดมิน/คนเก็บเงิน กด 🔒 ที่หัวเพื่อเข้าสู่ระบบ
     </div>
 
     <!-- ── Sub-tabs (3): รายชื่อ | คำนวณราคา | รับเงิน ── -->
@@ -1812,7 +1817,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.6.0 · build 2027-01-01 06:44 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.0 · build 2027-01-01 07:29 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2263,7 +2268,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 <div class="vm-overlay" id="payer-modal" style="display:none" onclick="if(event.target===this)closePayerModal()">
   <div class="vm-panel">
     <div class="vm-head">
-      <div><div class="vm-title" id="pm-title">👤</div><div class="vm-sub">ใครจ่ายให้คนนี้ (แสดงเฉพาะในโหมดแอดมิน · ใช้ในข้อความเตือนในกลุ่ม)</div></div>
+      <div><div class="vm-title" id="pm-title">👤</div><div class="vm-sub">ใครจ่ายให้คนนี้ (ไม่แสดงบนหน้าสมาชิก · ไม่ใช่ความลับ — ใช้ในข้อความเตือนในกลุ่ม)</div></div>
       <button class="vm-close" onclick="closePayerModal()" aria-label="ปิด">✕</button>
     </div>
     <div class="vm-body">
@@ -2274,6 +2279,16 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
       <div class="slip-flag pre" id="pm-hint"></div>
       <div class="slip-actions"><button class="primary" onclick="savePayerModal()">บันทึก</button><button onclick="closePayerModal()">ยกเลิก</button></div>
     </div>
+  </div>
+</div>
+
+<div class="vm-overlay" id="auth-modal" style="display:none" onclick="if(event.target===this)closeAuthSheet()">
+  <div class="vm-panel">
+    <div class="vm-head">
+      <div class="vm-title">🔐 เข้าสู่ระบบ</div>
+      <button class="vm-close" onclick="closeAuthSheet()" aria-label="ปิด">✕</button>
+    </div>
+    <div class="vm-body" id="auth-body" onclick="onAuthSheetClick(event)"></div>
   </div>
 </div>
 
@@ -2380,11 +2395,40 @@ const LIFF_ID = '2009832825-Uo5Kt0iQ';
 firebase.initializeApp(FIREBASE_CONFIG);
 const db = firebase.firestore();
 
-// anonymous auth แบบ "ทน": ถ้า provider ยังไม่เปิด/ออฟไลน์ แอปต้องทำงานต่อได้ (rules ปัจจุบันยังเปิดอยู่)
-let _authUid = null;
-const authReady = (firebase.auth ? firebase.auth().signInAnonymously() : Promise.reject(new Error('no-auth-sdk')))
-  .then(c => { _authUid = (c && c.user && c.user.uid) || null; return _authUid; })
-  .catch(e => { console.warn('[auth] anonymous sign-in failed — ทำงานต่อแบบไม่ login', e && (e.code || e.message)); return null; });
+/* ── Login แอดมิน/คนเก็บเงิน (LINE Login → custom token) · สมาชิกไม่ต้อง login ──
+   uid = 'line:<LINE userId>' · สิทธิ์อยู่ใน app_admins/{uid}.role (rules คือตัวบังคับจริง) */
+// ⚠️ ต้องใส่ก่อน deploy: URL ของ bot บน Vercel ของเราเอง + '/api/auth' (ID token ของแอดมินถูกส่งไปที่นี่ — ห้ามเดา)
+const AUTH_URL = '';
+const fbAuth = firebase.auth ? firebase.auth() : null;
+let _authUser = null, _role = '', _roleErr = false, _booted = false, _shownRole = '', _authSeq = 0, _roleLoading = false, _signingIn = false;
+let _viewAsMember = (() => { try{ return sessionStorage.getItem('payment_view_member') === '1'; }catch(e){ return false; } })();
+let _adminMode = false, _cashierMode = false;
+async function loadRole(u){
+  if(!u) return '';
+  try{
+    const s = await db.collection('app_admins').doc(u.uid).get();
+    _roleErr = false;
+    const r = s.exists ? (s.data() || {}).role : '';
+    return (r === 'admin' || r === 'cashier') ? r : '';
+  }catch(e){ _roleErr = true; console.warn('[auth] role read failed', e && e.code); return ''; }
+}
+let _authFirstDone; const authReady = new Promise(r => { _authFirstDone = r; });
+if(fbAuth){
+  fbAuth.onAuthStateChanged(async u => {
+    if(u && !u.uid.startsWith('line:')){ try{ await fbAuth.signOut(); }catch(e){} return; }   // anonymous ค้างจาก 5.5/5.6 prep
+    const seq = ++_authSeq;
+    _authUser = u || null;
+    _roleLoading = true;
+    const role = await loadRole(_authUser);
+    if(seq !== _authSeq) return;   // มี login/logout ใหม่กว่าแทรกเข้ามา
+    _roleLoading = false;
+    _role = role;
+    _authFirstDone();
+    if(_booted) onAuthChanged();
+  });
+} else { _authFirstDone(); }
+window.addEventListener('online', () => { if(_authUser && _roleErr) refreshRole(); });
+async function refreshRole(){ _role = await loadRole(_authUser); onAuthChanged(); }
 
 /* ================================================================
    STATE
@@ -2416,8 +2460,8 @@ function thaiDateShort(isoStr){
    SESSION MANAGEMENT
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
-const APP_VERSION = '5.6.0';
-const APP_BUILD = '2027-01-01 06:44';
+const APP_VERSION = '5.7.0';
+const APP_BUILD = '2027-01-01 07:29';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -2572,7 +2616,7 @@ function loadDraft(){
 
 function saveDraft(){
   try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(session)); }catch(e){}
-  if(_applyingRemote) return;   // กำลังรับค่าจาก cloud → ไม่เขียนกลับ (กันเด้งไปมาระหว่างเครื่อง)
+  if(_applyingRemote || _settingInputs) return;   // รับค่าจาก cloud / โปรแกรมเติมช่อง ≠ user แก้ → ไม่เขียนกลับ
   updateAutosaveLabel('local');
   scheduleCloudSync();
 }
@@ -2662,7 +2706,11 @@ function subscribeToSession(docId){
         const t = new Date().toLocaleTimeString('th-TH', {hour:'2-digit', minute:'2-digit'});
         lbl.textContent = `🔄 sync จาก cloud · ${t}`;
       }
-    }, err => { console.error('[snapshot error]', err); });
+    }, err => {
+      console.error('[snapshot error]', err);
+      // รอบถูกแอดมินปิดแล้ว (rules ให้อ่านเฉพาะรอบเปิด) → ให้ listener รอบเปิดรับช่วงต่อ
+      if(err && err.code === 'permission-denied' && !_adminMode) unsubscribeFromSession();
+    });
 }
 
 /** Check if data actually changed — avoid redundant renders */
@@ -2993,11 +3041,19 @@ function isSessionCustomized(){
 /** ✅ Track in-flight writes — กัน listener overwrite local action ที่ยังไม่ confirm */
 let _writeInFlight = 0;
 
+/** ใครเขียนรอบนี้ขึ้น cloud ได้ (ดูจาก role จริง ไม่ใช่โหมดแสดงผล) · คนเก็บเงิน: เฉพาะรอบที่เปิดอยู่และมีใน cloud แล้ว */
+function canWriteSession(){
+  if(_role === 'admin') return true;
+  return _role === 'cashier' && !!editingId && !!session && session.status === 'open';
+}
+let _deniedToastAt = 0;
+
 /** ✅ SIMPLE LAST-WRITE-WINS — ใครเขียนใหม่กว่าชนะ
  *  - ไม่ใช้ transaction (กัน race เกินไป)
  *  - เขียน payload เต็ม → cloud
  *  - Listener device อื่น → overwrite local ทุกอย่าง */
 async function cloudSync(){
+  if(!canWriteSession()) return;
   if(!session || !session.players) return;
   // Sync ถ้า: มี players หรือ มี editingId หรือ มีการปรับแต่ง
   if(session.players.length === 0 && !editingId && !isSessionCustomized()) {
@@ -3115,6 +3171,10 @@ async function cloudSync(){
   }catch(e){
     updateAutosaveLabel('error');
     console.error('[cloudSync] ❌ FAILED:', { name: e.name, message: e.message, code: e.code });
+    if(e.code === 'permission-denied' && Date.now() - _deniedToastAt > 10000){
+      _deniedToastAt = Date.now();
+      toast('บันทึกไม่ได้ (ไม่มีสิทธิ์แก้ส่วนนี้) · รอ sync แล้วลองใหม่', 4000);
+    }
   }finally{
     _writeInFlight = Math.max(0, _writeInFlight - 1);
   }
@@ -3221,6 +3281,7 @@ async function saveSessionNow(){
    ================================================================ */
 // (legacy) ตอนนี้เพิ่มผู้เล่นผ่าน member chip / addNewMember แทน — เก็บไว้กัน external caller
 function addPlayer(name){
+  if(!_adminMode) return;
   const trimmed = (name || '').trim();
   if(!trimmed) return;
   session.players.push({ id:'p'+Date.now(), name: trimmed, cash:false, transfer:false });
@@ -3232,6 +3293,7 @@ function addPlayer(name){
 }
 
 function deletePlayer(id){
+  if(!_adminMode) return;
   const who = session.players.find(x => x.id === id);
   if(!who) return;
   const deps = session.players.filter(x => x.payerId === id).map(x => x.name);
@@ -3249,6 +3311,7 @@ function deletePlayer(id){
 }
 
 function togglePay(id, type){
+  if(!_adminMode && !canWriteSession()) return;
   const p = session.players.find(p => p.id === id);
   if(!p) return;
   if(type === 'cash'){
@@ -3281,7 +3344,7 @@ function renderTable(){
               : p.transfer ? 'paid-transfer' : '';
     const share = getPlayerShare(p);
     return `<div class="player-card ${cls}" data-player-id="${escHtml(p.id)}">
-      <button class="pc-del" onclick="deletePlayer(${jsArg(p.id)})" title="ลบ" aria-label="ลบ">✕</button>
+      ${_adminMode ? `<button class="pc-del" onclick="deletePlayer(${jsArg(p.id)})" title="ลบ" aria-label="ลบ">✕</button>` : ''}
       <div class="pc-head">
         <div class="pc-num">${i+1}</div>
         <div class="pc-name">${escHtml(p.name)}</div>
@@ -3643,6 +3706,7 @@ function renderDate(){
 
 /** ✅ User เปลี่ยนวันที่จัดก๊วน (เช่น Monday night prep for Tuesday) */
 function changeSessionDate(newIso){
+  if(!_adminMode) return;
   if(!newIso) return;
   const oldIso = session.date;
   if(newIso === oldIso) return;
@@ -3659,6 +3723,7 @@ function changeSessionDate(newIso){
    COMPLETE / CLEAR SESSION
    ================================================================ */
 async function completeSession(){
+  if(!_adminMode) return;
   if(!session.players.length){ toast('ยังไม่มีรายชื่อ'); return; }
   const cashN  = session.players.filter(p => p.cash).length;
   const transN = session.players.filter(p => p.transfer).length;
@@ -3763,6 +3828,11 @@ async function completeSession(){
 /** ออกจากโหมดแก้ไข (สำหรับรอบ complete) — ไม่เขียน DB ซ้ำ แค่รีเซ็ตหน้าจอ */
 function exitEditMode(){
   if(!confirm('ออกจากการแก้ไข?\n(ข้อมูลถูกบันทึกอัตโนมัติแล้ว · พร้อมเริ่มรอบใหม่)')) return;
+  resetToNewSession();
+  toast('✓ ออกจากการแก้ไขแล้ว · พร้อมเริ่มรอบใหม่');
+}
+
+function resetToNewSession(){
   unsubscribeFromSession();
   editingId = null;
   session = newSession();
@@ -3777,10 +3847,10 @@ function exitEditMode(){
   if(lbl) lbl.textContent = '';
   switchSection('members');
   subscribeToTodayOpenQuery(); // ✅ เริ่มฟังรอบใหม่จากคนอื่น
-  toast('✓ ออกจากการแก้ไขแล้ว · พร้อมเริ่มรอบใหม่');
 }
 
 function clearSession(){
+  if(!_adminMode) return;
   if(!session.players.length) return;
   if(!confirm('ล้างรายชื่อทั้งหมด?')) return;
   // ✅ Track all IDs as deleted (กัน merge เอา player กลับมาในระยะ TTL)
@@ -4119,7 +4189,7 @@ function buildPaymentFlex(d){
 /** Init LIFF ครั้งเดียว · cache promise */
 let _liffInitPromise = null;
 function ensureLiff(){
-  if(!_liffInitPromise) _liffInitPromise = liff.init({ liffId: LIFF_ID });
+  if(!_liffInitPromise) _liffInitPromise = liff.init({ liffId: LIFF_ID }).catch(e => { _liffInitPromise = null; throw e; });
   return _liffInitPromise;
 }
 
@@ -4748,10 +4818,9 @@ function slipLearn(s, names){
   });
 }
 
-/** ใครเป็นคนกดบนเครื่องนี้ (ไม่มีตัวตนจริงในแอป — ระบุได้แค่เครื่อง) */
+/** ใครเป็นคนกด (uid ของแอดมินที่ login) */
 function slipActor(){
-  try{ return (firebase.auth && firebase.auth().currentUser && firebase.auth().currentUser.uid) || _myWriterId; }
-  catch(e){ return _myWriterId; }
+  return (_authUser && _authUser.uid) || _myWriterId;
 }
 
 /** 💵 เงินสดที่เก็บมา: คนเก็บเงินสดโอนยอดรวมเข้าบัญชี → ไม่ติ๊กให้ใคร · จำว่าผู้โอนเป็นคนเก็บเงินสด (ไม่ติ๊กอัตโนมัติอีก)
@@ -4835,7 +4904,7 @@ function slipRenderAll(){
   const perm = document.getElementById('slip-perm');
   if(perm){
     perm.style.display = (_adminMode && _slipPermDenied) ? 'block' : 'none';
-    perm.textContent = `🔒 เครื่องนี้ยังไม่ได้ลงทะเบียน admin (uid ${_authUid || 'ไม่ทราบ'})`;
+    perm.innerHTML = escHtml('🔒 บัญชีนี้อ่านสลิปไม่ได้ · ตรวจว่าเอกสาร app_admins/<uid> มี role = admin');
   }
   const modal = document.getElementById('slip-modal');
   if(modal && modal.style.display !== 'none') renderSlipModal();
@@ -4885,7 +4954,7 @@ function renderSlipModal(){
   if(!body) return;
   if(sub) sub.textContent = `${_slips.length} ใบ`;
   if(!_slips.length){
-    body.innerHTML = '<div class="slip-empty">ไม่มีสลิปรอตรวจ 🎉</div>' + slipUidFooter();
+    body.innerHTML = '<div class="slip-empty">ไม่มีสลิปรอตรวจ 🎉</div>';
     return;
   }
   body.innerHTML = _slips.map(s => {
@@ -4944,11 +5013,7 @@ function renderSlipModal(){
         <button data-act="ignore" ${busy ? 'disabled' : ''}>ข้าม</button>
       </div>
     </div>`;
-  }).join('') + slipUidFooter();
-}
-
-function slipUidFooter(){
-  return _authUid ? `<div class="slip-uid">เครื่องนี้: ${escHtml(_authUid)}</div>` : '';
+  }).join('');
 }
 
 function onSlipModalClick(ev){
@@ -4982,45 +5047,39 @@ function onSlipModalClick(ev){
 }
 
 
-/** รหัสผ่าน admin สำหรับแก้/ลบประวัติ — cache ในเซสชันเพื่อไม่ต้องถามซ้ำ */
-const ADMIN_PIN = '9998';
-function requireAdminPin(action){
-  try{
-    if(sessionStorage.getItem('payment_admin_ok') === '1') return true;
-  }catch(e){}
-  const v = prompt(`🔒 ใส่รหัสผ่าน admin เพื่อ${action}\n(รหัสจะถูกจำไว้ชั่วคราวจนกว่าจะปิดแท็บ)`);
-  if(v === null) return false;
-  if(v.trim() !== ADMIN_PIN){
-    toast('รหัสไม่ถูกต้อง');
-    return false;
-  }
-  try{ sessionStorage.setItem('payment_admin_ok', '1'); }catch(e){}
-  return true;
+function requireAdmin(action){
+  if(_adminMode) return true;
+  toast(`🔒 ต้องเข้าสู่ระบบแอดมินเพื่อ${action}`);
+  return false;
 }
 
 /* ════════════════════════════════════════════════════════════════
-   ADMIN MODE TOGGLE — ซ่อน/แสดงปุ่มแก้ไข ลบ เพิ่ม ตาม mode
+   ADMIN / CASHIER MODE — ซ่อน/แสดงปุ่มแก้ไข ลบ เพิ่ม ตาม role
    ════════════════════════════════════════════════════════════════ */
-let _adminMode = false;
-
-/** อ่าน state จาก sessionStorage (ตอน boot) */
+/** ตอน boot (ล้าง flag PIN เก่าที่ไม่มีผลแล้ว) */
 function initAdminMode(){
-  try{
-    _adminMode = sessionStorage.getItem('payment_admin_ok') === '1';
-  }catch(e){ _adminMode = false; }
+  try{ sessionStorage.removeItem('payment_admin_ok'); }catch(e){}
+  _shownRole = _role;
   applyAdminMode();
 }
 
 /** Apply visual changes — toggle CSS class + re-render */
 function applyAdminMode(){
+  const wasCashier = document.body.classList.contains('cashier-mode');
+  _adminMode = _role === 'admin' && !_viewAsMember;
+  _cashierMode = _role === 'cashier';
   document.body.classList.toggle('admin-mode', _adminMode);
+  document.body.classList.toggle('cashier-mode', _cashierMode && !_adminMode);
   slipOnAdminChange();   // เปิด/ปิดการฟังสลิปจาก LINE bot ตาม admin mode
   const btn = document.getElementById('admin-toggle-btn');
   if(btn){
-    btn.textContent = _adminMode ? '🔓' : '🔒';
-    btn.title = _adminMode ? 'Admin Mode: เปิด (กดเพื่อล็อก)' : 'Admin Mode: ปิด (กดเพื่อปลดล็อก)';
-    btn.classList.toggle('unlocked', _adminMode);
+    btn.textContent = _adminMode ? '🔓' : _cashierMode ? '💵' : '🔒';
+    btn.title = _adminMode ? 'แอดมิน' : _cashierMode ? 'คนเก็บเงิน' : 'เข้าสู่ระบบแอดมิน/คนเก็บเงิน';
+    btn.classList.toggle('unlocked', _adminMode || _cashierMode);
   }
+  const hint = document.getElementById('collect-lock-hint');
+  if(hint) hint.textContent = _cashierMode ? '💵 โหมดคนเก็บเงิน · ติ๊กเงินสด/โอนได้ในแท็บ 📥 รับเงิน'
+                                           : '🔒 โหมดดูอย่างเดียว · แอดมิน/คนเก็บเงิน กด 🔒 ที่หัวเพื่อเข้าสู่ระบบ';
   if(session && session.players) renderTable();   // แสดง/ซ่อน 👤 จ่ายโดย ตามโหมด (ไม่ render ให้ผู้ที่ไม่ใช่แอดมิน)
   // Re-render visible views ที่มี admin-only elements
   const vh = document.getElementById('view-history');
@@ -5029,7 +5088,8 @@ function applyAdminMode(){
   const onOther = [vh, vp, vs].some(v => v && v.style.display !== 'none');
   if(!_adminMode){
     if(onOther) switchTab('collect');   // ล็อกระหว่างอยู่หน้าอื่น → เด้งกลับหน้าเก็บเงิน
-    if(currentSection !== 'members') switchSection('members');
+    if(_cashierMode){ if(!wasCashier) switchSection('payment'); }
+    else if(currentSection !== 'members') switchSection('members');
     return;
   }
   if(vh && vh.style.display !== 'none') loadHistory();
@@ -5037,25 +5097,113 @@ function applyAdminMode(){
   if(vs && vs.style.display !== 'none') renderStock();
 }
 
-/** Toggle admin mode (ขอ PIN ตอนปลดล็อก, ล็อกได้เลย) */
-function toggleAdminMode(){
-  if(_adminMode){
-    // Lock — ออกจาก admin
-    _adminMode = false;
-    try{ sessionStorage.removeItem('payment_admin_ok'); }catch(e){}
+/** role เปลี่ยนหลัง boot (login / logout / อ่านสิทธิ์ได้ช้า) */
+function onAuthChanged(){
+  const prev = _shownRole;
+  _shownRole = _role;
+  // สิทธิ์แอดมินหายระหว่างแก้รอบที่จบแล้ว → รีเซ็ตแบบ exitEditMode (ข้อมูลอยู่ใน cloud แล้ว)
+  if(_role !== 'admin' && session && session.status === 'complete' && editingId) resetToNewSession();
+  applyAdminMode();
+  if(document.getElementById('auth-modal').style.display !== 'none'){
+    if(!prev && _role) closeAuthSheet(); else renderAuthSheet();   // login สำเร็จและมีสิทธิ์ → ปิดเอง
+  }
+  if(prev === _role) return;
+  if(_role === 'admin') toast('🔓 เข้าสู่ระบบแล้ว · แอดมิน');
+  else if(_role === 'cashier') toast('💵 เข้าสู่ระบบแล้ว · คนเก็บเงิน');
+  else if(!_authUser) toast('ออกจากระบบแล้ว');
+}
+
+function toggleAdminMode(){ openAuthSheet(); }
+
+function openAuthSheet(){
+  document.getElementById('auth-modal').style.display = 'flex';
+  renderAuthSheet();
+}
+function closeAuthSheet(){ document.getElementById('auth-modal').style.display = 'none'; }
+
+function renderAuthSheet(){
+  const body = document.getElementById('auth-body');
+  const btn = (act, label, primary) => `<button data-act="${act}"${primary ? ' class="primary"' : ''}>${label}</button>`;
+  const view = (text, buttons, extra = '') => { body.innerHTML = `<div class="auth-text">${text}</div>${extra}<div class="slip-actions">${buttons}</div>`; };
+  if(_signingIn || _roleLoading) return view('กำลังเข้าสู่ระบบ…', '');
+  if(!_authUser) return view('สำหรับแอดมินและคนเก็บเงิน · สมาชิกทั่วไปไม่ต้องเข้าสู่ระบบ', btn('line', 'เข้าสู่ระบบด้วย LINE', true));
+  const uid = escHtml(_authUser.uid);
+  if(_role === 'admin') return view(`แอดมิน · ${uid}`,
+    btn('viewas', _viewAsMember ? '🔓 กลับโหมดแอดมิน' : '👀 ดูแบบสมาชิก', true) + btn('signout', 'ออกจากระบบ'));
+  if(_role === 'cashier') return view(`คนเก็บเงิน (ติ๊กจ่ายในรอบที่เปิดอยู่ได้อย่างเดียว) · ${uid}`, btn('signout', 'ออกจากระบบ'));
+  if(_roleErr) return view('ตรวจสิทธิ์ไม่สำเร็จ (ออฟไลน์?)', btn('retry', 'ลองใหม่', true) + btn('signout', 'ออกจากระบบ'));
+  view('บัญชี LINE นี้ยังไม่ได้รับสิทธิ์ · ส่ง UID นี้ให้เจ้าของเพิ่มสิทธิ์',
+    btn('copyuid', '📋 คัดลอก UID', true) + btn('signout', 'ออกจากระบบ'), `<div class="auth-uid">${uid}</div>`);
+}
+
+function onAuthSheetClick(ev){
+  const b = ev.target.closest('button[data-act]');
+  if(!b) return;
+  const act = b.dataset.act;
+  if(act === 'line') signInLine();
+  else if(act === 'copyuid') copyText(_authUser.uid);
+  else if(act === 'retry') refreshRole();
+  else if(act === 'signout') signOutAdmin();
+  else if(act === 'viewas'){
+    _viewAsMember = !_viewAsMember;
+    try{ sessionStorage.setItem('payment_view_member', _viewAsMember ? '1' : '0'); }catch(e){}
     applyAdminMode();
-    toast('🔒 ล็อก admin mode');
-  } else {
-    // Unlock — ขอ PIN
-    if(!requireAdminPin('เข้า admin mode')) return;
-    _adminMode = true;
-    applyAdminMode();
-    toast('🔓 ปลดล็อก admin mode · แสดงปุ่มแก้ไข/ลบ/เพิ่ม');
+    closeAuthSheet();
   }
 }
 
+const LINE_LOGIN_FLAG = 'payment_line_login';   // กำลังไป-กลับหน้า login ของ LINE
+async function signInLine(){
+  if(!fbAuth || _signingIn) return;
+  if(!AUTH_URL){ toast('ยังไม่ได้ตั้งค่า AUTH_URL (ดู linebot/README.md)', 4000); return; }
+  _signingIn = true; renderAuthSheet();
+  try{
+    await ensureLiff();
+    const dec = liff.isLoggedIn() ? liff.getDecodedIDToken() : null;
+    if(dec && dec.exp * 1000 < Date.now() + 60000){   // ID token อายุ 1 ชม. · LIFF อาจยังถือตัวเก่า
+      if(liff.isInClient()){ toast('เซสชัน LINE หมดอายุ · ปิดหน้านี้แล้วเปิดใหม่', 4000); return; }
+      liff.logout();
+    }
+    if(!liff.isLoggedIn()){
+      try{ sessionStorage.setItem(LINE_LOGIN_FLAG, '1'); }catch(e){}
+      liff.login({ redirectUri: location.origin + location.pathname });
+      return;
+    }
+    const idToken = liff.getIDToken();
+    if(!idToken){ toast('ไม่ได้ ID token จาก LINE · ตรวจว่า LIFF เปิด scope openid', 5000); return; }
+    const res = await fetch(AUTH_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken }) });
+    if(!res.ok) throw Object.assign(new Error('auth api'), { code: 'auth-api/' + res.status });
+    await fbAuth.signInWithCustomToken((await res.json()).token);
+  }catch(e){
+    console.warn('[auth] LINE login failed', e && e.code);
+    toast(`เข้าสู่ระบบไม่สำเร็จ (${(e && e.code) || 'ออฟไลน์?'}) · ลองใหม่`, 4000);
+  }finally{
+    _signingIn = false;
+    if(document.getElementById('auth-modal').style.display !== 'none'){
+      if(_role && !_roleLoading) closeAuthSheet(); else renderAuthSheet();
+    }
+  }
+}
+/** กลับมาจากหน้า login ของ LINE → ทำต่อให้จบ */
+async function resumeLineLogin(){
+  try{
+    if(sessionStorage.getItem(LINE_LOGIN_FLAG) !== '1') return;
+    sessionStorage.removeItem(LINE_LOGIN_FLAG);
+    await ensureLiff();
+    if(!liff.isLoggedIn()) return;   // ยกเลิกกลางทาง
+  }catch(e){ console.warn('[auth] resume failed', e); return; }
+  openAuthSheet();
+  await signInLine();
+}
+async function signOutAdmin(){ try{ await fbAuth.signOut(); }catch(e){} closeAuthSheet(); }
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(e){ prompt('คัดลอก', text); }
+  toast('คัดลอกแล้ว');
+}
+
 async function editSession(docId){
-  if(!requireAdminPin('แก้ไข')) return;
+  if(!requireAdmin('แก้ไข')) return;
   try{
     const snap = await db.collection('payment_sessions').doc(docId).get();
     if(!snap.exists){ toast('ไม่พบข้อมูล'); return; }
@@ -5107,7 +5255,7 @@ async function editSession(docId){
 }
 
 async function deleteSession(docId, btn){
-  if(!requireAdminPin('ลบ')) return;
+  if(!requireAdmin('ลบ')) return;
   if(!confirm('ลบประวัตินี้?\n(เงินกองกลางจากรอบนี้จะถูกลบด้วย)')) return;
   btn.disabled = true;
   try{
@@ -5127,7 +5275,7 @@ async function deleteSession(docId, btn){
    TAB NAVIGATION
    ================================================================ */
 function switchTab(tab){
-  if(tab!=='collect' && !_adminMode){ toast('🔒 ต้องปลดล็อก admin ก่อน'); return; }
+  if(tab!=='collect' && !_adminMode){ toast('🔒 ต้องเข้าสู่ระบบแอดมินก่อน'); return; }
   document.getElementById('view-collect').style.display  = tab==='collect' ? 'block' : 'none';
   document.getElementById('view-history').style.display  = tab==='history' ? 'block' : 'none';
   const vPool = document.getElementById('view-pool');
@@ -5217,6 +5365,7 @@ function syncHeadcountInput(){
 
 /** กดปุ่ม "เพิ่มผู้เล่น" — REPLACE player list ทั้งหมดจากข้อความ paste */
 function addPlayersFromPaste(){
+  if(!_adminMode) return;
   const ta = document.getElementById('paste-input');
   const text = ta?.value || '';
   const names = parsePlayersFromText(text);
@@ -5276,6 +5425,7 @@ function updateSelectionCount(){
 
 /** เพิ่มผู้เล่นทีละคน (manual จาก input) */
 function addNewMember(){
+  if(!_adminMode) return;
   const inp = document.getElementById('new-member-name');
   const name = (inp?.value || '').trim();
   if(!name){ inp?.focus(); return; }
@@ -5308,6 +5458,7 @@ function addNewMember(){
 }
 
 function clearMemberSelection(){
+  if(!_adminMode) return;
   if(!session?.players?.length) return;
   if(!confirm('เคลียร์รายชื่อผู้เล่นทั้งหมด?')) return;
   // ✅ Track all IDs as deleted — กัน conservative merge เอากลับมา
@@ -5466,6 +5617,7 @@ function updateCourtCalculation(){
 /** 🔒 ยืนยันบิล: ล็อกราคา/คน — คนที่เพิ่มทีหลังจ่ายเท่าเดิม ส่วนเกินเข้ากองกลางผ่านสูตร gongklang เดิม
  *  (ไม่มีทางเขียนกองกลางใหม่) · ถ้าต้นทุนขึ้นจน gongklang ติดลบ จะบันทึกเป็น 0 — ส่วนขาดไม่ถูกติดตาม */
 function toggleBillLock(){
+  if(!_adminMode) return;
   if(!session) return;
   if(session.billFinalAt){
     if(!confirm('ปลดล็อกบิล? ราคาจะกลับไปคำนวณอัตโนมัติตามค่าใช้จ่ายและจำนวนคน')) return;
@@ -5496,6 +5648,7 @@ function updateBillLockUI(){
 function onCostInputChange(e){
   const userEdit = !_applyingRemote && !_settingInputs;
   if(userEdit){
+    if(!_adminMode) return;
     _lastLocalCostEdit = Date.now();
     if(e?.target?.id === 'price-override'){
       // admin พิมพ์ราคาเอง → ล็อกไว้ · ลบจนว่าง → กลับเป็นอัตโนมัติ
@@ -5748,7 +5901,7 @@ function setPoolFilter(filter){
 
 /* ─── Add Income Modal (manual) ─── */
 function openAddIncomeModal(){
-  if(!requireAdminPin('เพิ่มรายรับ')) return;
+  if(!requireAdmin('เพิ่มรายรับ')) return;
   document.getElementById('income-date').value = todayISO();
   document.getElementById('income-desc').value = '';
   document.getElementById('income-amount').value = '';
@@ -5782,7 +5935,7 @@ async function submitIncome(){
 
 /* ─── Add Expense Modal ─── */
 function openAddExpenseModal(){
-  if(!requireAdminPin('เพิ่มรายจ่าย')) return;
+  if(!requireAdmin('เพิ่มรายจ่าย')) return;
   document.getElementById('expense-date').value = todayISO();
   document.getElementById('expense-desc').value = '';
   document.getElementById('expense-amount').value = '';
@@ -5815,7 +5968,7 @@ async function submitExpense(){
 
 /* ─── Pool Settings Modal ─── */
 function openPoolSettingsModal(){
-  if(!requireAdminPin('แก้ไขตั้งค่า')) return;
+  if(!requireAdmin('แก้ไขตั้งค่า')) return;
   document.getElementById('pool-initial-input').value = poolData.initialBalance || 0;
   document.getElementById('pool-startfrom-input').value = poolData.startingFromDate || '';
   document.getElementById('pool-settings-modal').style.display = 'flex';
@@ -5836,7 +5989,7 @@ async function submitPoolSettings(){
 
 /* ─── Edit/Delete Transaction Modal ─── */
 function openEditTx(txId){
-  if(!requireAdminPin('แก้ไขรายการ')) return;
+  if(!requireAdmin('แก้ไขรายการ')) return;
   const tx = poolData.transactions.find(t => t.id === txId);
   if(!tx) return;
   _editingTxId = txId;
@@ -5948,7 +6101,7 @@ async function removePoolIncomeBySessionId(sessionId){
 
 /** นำเข้ารายรับจากประวัติ — backfill รอบที่จบไปแล้ว */
 async function importFromHistory(){
-  if(!requireAdminPin('นำเข้าจากประวัติ')) return;
+  if(!requireAdmin('นำเข้าจากประวัติ')) return;
   if(!poolData.startingFromDate){
     return toast('กรุณาตั้ง "เริ่มเก็บเงินตั้งแต่วันที่" ก่อน');
   }
@@ -6282,7 +6435,7 @@ function requireStockStart(){
 
 /* ─── Purchase Modal ─── */
 function openStockPurchaseModal(entry){
-  if(!requireAdminPin('บันทึกซื้อลูก')) return;
+  if(!requireAdmin('บันทึกซื้อลูก')) return;
   if(!requireStockStart()) return;
   _editingStockId = entry ? entry.id : null;
   document.getElementById('stock-purchase-title').textContent = entry ? '✏️ แก้ไขการซื้อ' : '🛒 ซื้อลูกเข้า';
@@ -6322,7 +6475,7 @@ async function submitStockPurchase(){
 
 /* ─── Count Modal ─── */
 function openStockCountModal(entry){
-  if(!requireAdminPin('บันทึกนับลูก')) return;
+  if(!requireAdmin('บันทึกนับลูก')) return;
   if(!requireStockStart()) return;
   _editingStockId = entry ? entry.id : null;
   document.getElementById('stock-count-title').textContent = entry ? '✏️ แก้ไขการนับ' : '🔍 นับลูกจริง';
@@ -6379,7 +6532,7 @@ function lastSalePrice(){
   return sales.length ? sales[sales.length - 1].pricePerBall : DEFAULT_SHUTTLE_PRICE;
 }
 function openStockSaleModal(entry){
-  if(!requireAdminPin('บันทึกขายลูก')) return;
+  if(!requireAdmin('บันทึกขายลูก')) return;
   if(!requireStockStart()) return;
   _editingStockId = entry ? entry.id : null;
   document.getElementById('stock-sale-title').textContent = entry ? '✏️ แก้ไขการขาย' : '💰 ขายลูกให้สมาชิก';
@@ -6453,7 +6606,7 @@ async function deleteStockEntry(){
 
 /* ─── Settings Modal ─── */
 function openStockSettingsModal(){
-  if(!requireAdminPin('ตั้งค่าสต็อก')) return;
+  if(!requireAdmin('ตั้งค่าสต็อก')) return;
   document.getElementById('ss-date').value = stockData.startDate || todayISO();
   fillQty('ss-tubes', 'ss-balls', stockData.initialCount);
   document.getElementById('stock-settings-modal').style.display = 'flex';
@@ -6803,13 +6956,14 @@ async function checkCloudSessionStatus(docId){
     return doc.data().status === 'complete' ? 'complete' : 'open';
   }catch(e){
     console.error('[checkCloudSessionStatus] error:', e);
+    if(e && e.code === 'permission-denied') return 'missing';   // ไม่ใช่แอดมิน + รอบจบแล้ว
     return 'error';
   }
 }
 
 (async function boot(){
-  // 0) รอ anonymous login (สูงสุด 4 วิ) ก่อนแตะ Firestore — ถ้าไม่สำเร็จก็ไปต่อ
-  await Promise.race([authReady, new Promise(r => setTimeout(r, 4000))]);
+  // 0) รอรู้สถานะ login + role (สูงสุด 8 วิ) — สมาชิกอ่านแค่ข้อมูลสาธารณะ ไม่ต้องพึ่ง auth
+  await Promise.race([authReady, new Promise(r => setTimeout(r, 8000))]);
   // 1) พยายามโหลด open session ของวันนี้จาก cloud ก่อน (คนเตรียมอาจเป็นคนละคน)
   const loadedFromCloud = await loadTodayOpenSession();
 
@@ -6865,8 +7019,12 @@ async function checkCloudSessionStatus(docId){
   // เลือก section เริ่มต้น: tab รายชื่อ เสมอ
   switchSection('members');
 
-  // ✅ Initialize admin mode (restore from sessionStorage)
+  // ✅ ตั้งโหมดตาม role
   initAdminMode();
+  _booted = true;
+  resumeLineLogin();
+  // แอดมินที่มี draft ค้าง (แก้ตอนออฟไลน์) → ดันขึ้น cloud ครั้งเดียว
+  if(_role === 'admin' && !loadedFromCloud && editingId) scheduleCloudSync();
 
   // ✅ ฟัง open session เสมอ — กัน device ที่ยังไม่มี session พลาด session จาก device อื่น
   // subscribeToTodayOpenQuery มี guard "if(session?.id) return" ใน callback → ปลอดภัย
