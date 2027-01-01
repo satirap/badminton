@@ -9,7 +9,7 @@
  * เวลาทั้งหมด Asia/Bangkok (+07:00 ไม่มี DST)
  */
 import {
-  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm, slipNameKeys,
+  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm,
   linePush, lineQuotaLeft, lineGroupCount, SLIP_COLLECTION,
 } from './core.js';
 
@@ -62,11 +62,21 @@ export const bkkToday = now => new Date(now + 7 * 3600e3).toISOString().slice(0,
 
 const validTime = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 
-/** เวลาครบกำหนดของแต่ละขั้น (ms) */
+/** ถ้าเวลา ms ตกในช่วงเงียบ 22:00-08:00 (Bangkok) → เลื่อนเป็น 08:00 ถัดไป */
+function outOfQuiet(ms){
+  const min = (((ms + 7 * 3600e3) % 864e5) + 864e5) % 864e5 / 60000;
+  if(min >= 22 * 60) return ms + (24 * 60 - min + 8 * 60) * 60000;
+  if(min < 8 * 60) return ms + (8 * 60 - min) * 60000;
+  return ms;
+}
+
+/** เวลาครบกำหนดของแต่ละขั้น (ms) · โพสต์ไม่มี ⏰ เวลา (ใช้เวลาเลิกสำรอง) → ไม่ push เข้ากลุ่มช่วง 22:00-08:00 */
 export function stageDue(session, cfg){
-  const end = validTime(session.playEnd) ? session.playEnd : cfg.playEnd;
+  const hasEnd = validTime(session.playEnd);
+  const end = hasEnd ? session.playEnd : cfg.playEnd;
   const over = validTime(session.playStart) && end < session.playStart ? 1 : 0;   // เล่นข้ามเที่ยงคืน
-  const g1 = bkkMs(session.date, end, over) + cfg.afterMin * 60000;
+  let g1 = bkkMs(session.date, end, over) + cfg.afterMin * 60000;
+  if(!hasEnd) g1 = outOfQuiet(g1);
   const g2 = bkkMs(session.date, cfg.morningAt, 1);
   const admin = Math.max(bkkMs(session.date, cfg.adminAt, 1), g2);
   return { g1, g2, admin };
@@ -79,11 +89,12 @@ export function unpaidPlayers(s){
 /** 1 วัน = 1 เอกสาร: เอาอันที่มีผู้เล่นมากสุด (เท่ากัน → updatedAt ล่าสุด) · ทิ้งอันที่ไม่มีผู้เล่น
  *  docs = [{id, data}] (data ถอดรหัสแล้ว) */
 export function pickSessions(docs){
-  const best = new Map();
+  const best = new Map(), count = new Map();
   const t = d => (d.updatedAt instanceof Date ? d.updatedAt.getTime() : 0);
   for(const { id, data } of docs){
     const n = Array.isArray(data.players) ? data.players.length : 0;
     if(!n || !data.date) continue;
+    count.set(data.date, (count.get(data.date) || 0) + 1);
     const cur = best.get(data.date);
     if(!cur || n > cur.n || (n === cur.n && t(data) > t(cur.data))) best.set(data.date, { id, data, n });
   }
@@ -91,6 +102,7 @@ export function pickSessions(docs){
     id, date: data.date, dateDisplay: data.dateDisplay || data.date,
     perPerson: Number(data.perPerson) || 0,
     players: data.players, playStart: data.playStart || '', playEnd: data.playEnd || '',
+    multi: count.get(data.date) > 1,          // วันเดียวมีหลายเอกสาร → ไม่เดาว่าอันไหนจริง: ส่งเฉพาะเจ้าของ
   })).sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
@@ -102,7 +114,7 @@ export function pendingNames(slips, aliasDocs){
     const k = slipKeys(s);
     const byName = k.n && aliasDocs.get(k.n);
     const names = (byName && byName.length ? byName : (k.u && aliasDocs.get(k.u))) || [];
-    for(const n of names) slipNameKeys(n).forEach(x => out.add(x));
+    for(const n of names){ const k = slipNorm(n); if(k) out.add(k); }   // ชื่อเต็มเท่านั้น (ไม่ใช้คำแรก/คำนำหน้า)
     const ln = slipNorm(s.lineName);
     if(ln) out.add(ln);
   }
@@ -114,13 +126,14 @@ export function planReminders({ sessions, pending, now, cfg }){
   for(const s of sessions){
     const due = stageDue(s, cfg);
     const names = unpaidPlayers(s)
-      .filter(p => !slipNameKeys(p.name).some(k => pending.has(k)))
+      .filter(p => !pending.has(slipNorm(p.name)))
       .map(p => String(p.name).trim());
     if(!names.length) continue;
     for(const stage of ALL_STAGES){
       if(!cfg.stages.has(stage)) continue;
       const target = stage === 'admin' ? cfg.adminUserId : cfg.groupId;
       if(!target) continue;
+      if(s.multi && stage !== 'admin') continue;
       if(!(due[stage] <= now && now < due[stage] + cfg.lateMaxMin * 60000)) continue;
       items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: s.perPerson, names });
     }
@@ -192,7 +205,7 @@ export async function runReminders(env, deps){
       sent.push(row('dry'));
       continue;
     }
-    const docId = `${item.sessionId}_${item.stage}`;
+    const docId = `${item.date}_${item.stage}`;          // 1 วัน = 1 ครั้งต่อขั้น ไม่ว่าเอกสารรอบจะเปลี่ยน
     let claim;
     try{
       claim = await fsCreate(env, fetchFn, REMIND_COLLECTION, docId, {
@@ -203,6 +216,10 @@ export async function runReminders(env, deps){
     if(claim === 'exists'){ sent.push(row('exists')); continue; }
 
     let result = 'sent';
+    const toAdmin = async () => {
+      await linePush(env, fetchFn, cfg.adminUserId, adminText(item, slips.length, groupText(item)));
+      return 'fallback-admin';
+    };
     try{
       if(item.stage === 'admin'){
         await linePush(env, fetchFn, cfg.adminUserId, adminText(item, slips.length));
@@ -211,12 +228,15 @@ export async function runReminders(env, deps){
           quota = { left: await lineQuotaLeft(env, fetchFn), count: await lineGroupCount(env, fetchFn, cfg.groupId) };
         }
         if(quota.left !== null && quota.count !== null && quota.left < quota.count){
-          if(cfg.adminUserId){
-            await linePush(env, fetchFn, cfg.adminUserId, adminText(item, slips.length, groupText(item)));
-            result = 'fallback-admin';
-          }else result = 'skipped-quota';
+          result = cfg.adminUserId ? await toAdmin() : 'skipped-quota';
         }else{
-          await linePush(env, fetchFn, cfg.groupId, groupText(item));
+          try{
+            await linePush(env, fetchFn, cfg.groupId, groupText(item));
+            if(quota.left !== null && quota.count !== null) quota.left -= quota.count;   // นับที่ใช้ไปในรอบนี้
+          }catch(e){
+            if(/ 429$/.test(String(e && e.message)) && cfg.adminUserId) result = await toAdmin();   // โควตาเต็ม → ส่งให้เจ้าของไปโพสต์เอง
+            else throw e;
+          }
         }
       }
     }catch(e){

@@ -42,7 +42,8 @@ const SENDER = 'นางสาว ทดสอบ ใจดี';
 const NKEY = 'n_004_' + NAMES.keys[0][1].n.replace('n_004_', '');           // n_004_<slipNorm(SENDER)>
 const sess = (id, daysAgo, status, players, over = {}) => [id, {
   date: iso(daysAgo), dateDisplay: `วันที่ ${id}`, status, perPerson: 120, players,
-  cashCount: players.filter(p => p.cash).length, transferCount: 0, createdAt: ts(NOW - daysAgo * 864e5), updatedAt: ts(NOW - daysAgo * 864e5), ...over }];
+  cashCount: players.filter(p => p.cash).length, transferCount: 0, createdAt: ts(NOW - daysAgo * 864e5), updatedAt: ts(NOW - daysAgo * 864e5),
+  ...(status === 'complete' ? { completedAt: ts(NOW - daysAgo * 864e5) } : {}), ...over }];
 const slip = (id, over = {}) => [id, { transRef: id, amount: 120, senderName: SENDER, sendingBank: '004', verified: true, verifyError: '',
   receiverOk: true, providerDup: false, lineUserId: 'Utest', lineName: 'ชื่อไลน์', status: 'new', note: '', receivedAt: ts(NOW), transAt: ts(NOW), ...over }];
 const obj = arr => Object.fromEntries(arr);
@@ -93,8 +94,8 @@ async function test(name, fn){
 }
 
 /* ════════ 1. สลิปโอนช้า → รอบที่จบแล้ว ติ๊กอัตโนมัติ ════════ */
-await test('1 late slip -> completed session auto-ticked (field-level tx, no pool write)', async () => {
-  const db = { payment_sessions: obj([sess('S1', 10, 'complete', [P('ฟ้าใส'), P('ปลาทู', { transfer: true })]), CUR_OTHER()]),
+await test('1 late slip (<3 days) -> completed session auto-ticked (field-level tx, no pool write)', async () => {
+  const db = { payment_sessions: obj([sess('S1', 2, 'complete', [P('ฟ้าใส'), P('ปลาทู', { transfer: true })]), CUR_OTHER()]),
     slip_payments: obj([slip('T1')]), slip_aliases: ALIAS(['ฟ้าใส']) };
   const page = await open(db);
   await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/T1'));
@@ -281,6 +282,151 @@ await test('10 parser on real sign-up format + parsePlayTime + name keys equal N
   // paste จริง → เก็บเวลาเล่นลง session
   await page.evaluate(f => { document.getElementById('paste-input').value = f; addPlayersFromPaste(); }, FIXTURE);
   eq(await page.evaluate(() => [session.playStart, session.playEnd]), ['11:00', '13:00']);
+  await page.close2();
+});
+
+/* ════════ Fix round (QA findings) ════════ */
+const CUR_FULL = (players) => sess('CUR', 0, 'open', players, { priceOverride: 120, priceOverrideManual: true, memberEstimate: players.length,
+  courts: [{ name: '3', hours: 1 }], courtRate: 220, shuttlePrice: 75, shuttleCount: 0 });
+
+await test('12 (F1) honorific first word is never learnt and never auto-ticks another "พี่ ..." person', async () => {
+  const page0 = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
+  const learned = await page0.evaluate(() => { window.__writes.length = 0;
+    slipLearn({ senderName: 'นางสาว ทดสอบ ใจดี', sendingBank: '004', lineUserId: 'Utest' }, ['พี่ ต้น']);
+    return window.__writes.filter(w => w.path.startsWith('slip_aliases/')).map(w => w.data.names.__arrayUnion); });
+  ok(learned.length && learned.every(n => JSON.stringify(n) === JSON.stringify(['พี่ ต้น'])), 'only the full name learnt: ' + JSON.stringify(learned));
+  await page0.close2();
+  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [P('พี่ ต้น', { transfer: true }), P('พี่ หน่อย')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q1')]), slip_aliases: ALIAS(['พี่ ต้น', 'พี่']) };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await sleep(1800);
+  ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto-tick of พี่ หน่อย');
+  await page.close2();
+});
+
+await test('12b (F1) first-word-only match (nickname learnt, post has chatter) is a pre-selected suggestion but never auto', async () => {
+  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [P('ต้นกล้า อยากตีต้องได้ตี')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q1b')]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await sleep(1800);
+  ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'weak match must not auto');
+  await page.evaluate(() => openSlipModal());
+  ok((await page.locator('.slip-chip.on').count()) === 1, 'suggestion pre-selected');
+  await page.close2();
+});
+
+await test('13 (F2) session closed 10 days ago: exact alias match is NOT auto-ticked, still offered for manual pick', async () => {
+  const db = { payment_sessions: obj([sess('S1', 10, 'complete', [P('ฟ้าใส')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q13')]), slip_aliases: ALIAS(['ฟ้าใส']) };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await sleep(1800);
+  ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto for old closed session');
+  await page.evaluate(() => openSlipModal());
+  ok((await page.locator('.slip-sess[data-sid="S1"] .slip-chip.on').count()) === 1, 'offered + pre-selected');
+  await page.locator('button[data-act="apply"]').click();
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/Q13'));
+  eq(txOn(await writes(page), 'payment_sessions/S1').length, 1, 'manual apply works');
+  await page.close2();
+});
+
+await test('13b (F2) an OPEN older session still auto-ticks', async () => {
+  const db = { payment_sessions: obj([sess('S1', 10, 'open', [P('ฟ้าใส')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q13b')]), slip_aliases: ALIAS(['ฟ้าใส']) };
+  const page = await open(db);
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/Q13b'), null, 10000);
+  await page.close2();
+});
+
+await test('14 (F3) cloud copy already paid -> 2nd slip is refused (no second tick); overlapping applies serialise', async () => {
+  const cur = CUR_FULL([P('ฟ้าใส'), P('เอกชัย')]);
+  const page = await open({ payment_sessions: obj([cur]), slip_payments: {}, slip_aliases: ALIAS(['ฟ้าใส']) });
+  await wait(page, () => _slipAliasesLoaded && session.id === 'CUR');
+  const r = await page.evaluate(async () => {
+    const db = firebase.firestore();
+    const mk = id => ({ id, transRef: id, amount: 120, senderName: 'นางสาว ทดสอบ ใจดี', sendingBank: '004', verified: true, receiverOk: true,
+      lineUserId: 'Utest', status: 'new', receivedAt: { toDate: () => new Date(), toMillis: () => Date.now() } });
+    for(const id of ['A14', 'B14', 'C14']) await db.collection('slip_payments').doc(id).set({ status: 'new' });
+    const pid = session.players.find(p => p.name === 'ฟ้าใส').id;
+    // (a) อีกเครื่องติ๊กไปแล้วใน cloud แต่เครื่องนี้ยังไม่รู้ (lastWriterId = เครื่องนี้ → ไม่ merge echo)
+    const cloud = JSON.parse(JSON.stringify(session.players)); cloud.find(p => p.id === pid).transfer = true;
+    await db.collection('payment_sessions').doc('CUR').update({ players: cloud, lastWriterId: _myWriterId, lastWriteId: 0 });
+    const a = await slipApply(mk('A14'), [{ sid: 'CUR', pid }], false);
+    const aStatus = window.__fakeDb.get('slip_payments', 'A14').status;
+    // (b) สองใบซ้อนกันในเครื่องเดียว (cloud ยังไม่ติ๊ก)
+    await db.collection('payment_sessions').doc('CUR').update({ players: JSON.parse(JSON.stringify(session.players)), lastWriterId: _myWriterId, lastWriteId: 0 });
+    const both = await Promise.all([slipApply(mk('B14'), [{ sid: 'CUR', pid }], true), slipApply(mk('C14'), [{ sid: 'CUR', pid }], true)]);
+    return { a, aStatus, both };
+  });
+  eq(r.a, false, 'slip A refused'); eq(r.aStatus, 'new', 'slip A still new');
+  eq(r.both.filter(Boolean).length, 1, 'only one of two overlapping slips applied');
+  await page.close2();
+});
+
+await test('15 (F4) LINE-name guess is pre-selected in the slip window', async () => {
+  const db = { payment_sessions: obj([CUR_FULL([P('ฟ้าใส'), P('เอกชัย')])]),
+    slip_payments: obj([slip('Q15', { senderName: 'ไม่รู้จัก ผู้โอน', lineName: 'ฟ้าใส' })]), slip_aliases: {} };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded);
+  await page.evaluate(() => openSlipModal());
+  eq(await page.locator('.slip-chip.on').allInnerTexts(), ['ฟ้าใส']);
+  ok((await page.locator('button[data-act=apply]').innerText()).includes('1 คน'));
+  await sleep(1200); ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'but never auto');
+  await page.close2();
+});
+
+await test('16 (F5) 💵 on an unsaved current session never writes "__local"', async () => {
+  const page = await open({ payment_sessions: obj([sess('S9', 30, 'complete', [P('x', { transfer: true })])]),
+    slip_payments: obj([slip('Q16', { amount: 240 })]), slip_aliases: {} });
+  await page.evaluate(() => { session = newSession(); editingId = null;
+    session.players = ['ก1', 'ก2'].map(n => ({ id: 'p' + n, name: n, cash: true, transfer: false }));
+    session.priceOverride = 120; session.priceOverrideManual = true; document.getElementById('price-override').value = '120'; });
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded);
+  eq(await page.evaluate(() => slipAnalyze(_slips[0]).cashMatch.map(c => c.sid)), ['__local'], 'precondition: cash matches the unsaved session');
+  await page.evaluate(() => { window.__writes.length = 0; slipMarkCash(_slips[0]); });
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/Q16'));
+  eq(txOn(await writes(page), 'slip_payments/Q16')[0].data.cashSessionId, '');
+  await page.close2();
+});
+
+await test('17 (F6) other-session players without id: one slip never ticks more than one player', async () => {
+  const noid = (name, x = {}) => ({ name, cash: false, transfer: false, ...x });
+  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [noid('ปลาทู'), noid('ฟ้าใส'), noid('โอ๊ต')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q17')]), slip_aliases: ALIAS(['ฟ้าใส']) };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await sleep(1800);
+  const s1 = txOn(await writes(page), 'payment_sessions/S1');
+  ok(s1.every(w => w.data.players.filter(p => p.transfer).length <= 1), 'at most one ticked');
+  ok(s1.length === 0, 'id-less players are not auto-ticked at all');
+  await page.close2();
+});
+
+await test('18 (F10) clearing the price box while the bill is locked keeps UI and state consistent', async () => {
+  const cur = sess('CUR', 0, 'open', [P('ก1'), P('ก2'), P('ก3')], { courts: [{ name: '3', hours: 2 }], courtRate: 220, shuttlePrice: 75, shuttleCount: 0,
+    memberEstimate: 3, priceOverride: 0, priceOverrideManual: false });
+  const page = await open({ payment_sessions: obj([cur]), slip_payments: {}, slip_aliases: {} });
+  await wait(page, () => document.querySelectorAll('#player-list-mini .player-list-item').length === 3);
+  await page.evaluate(() => { toggleBillLock(); });
+  await page.evaluate(() => { window.__writes.length = 0; const el = document.getElementById('price-override'); el.value = ''; onCostInputChange({ target: el }); flushSyncNow(); });
+  await wait(page, () => window.__writes.some(w => w.op === 'set' && w.path === 'payment_sessions/CUR'));
+  const st = await page.evaluate(() => ({ lock: !!session.billFinalAt, manual: session.priceOverrideManual, input: document.getElementById('price-override').value,
+    btn: document.getElementById('bill-lock-btn').textContent }));
+  eq(st, { lock: true, manual: true, input: '150', btn: '🔓 ปลดล็อกบิล' });
+  const w = (await writes(page)).filter(x => x.path === 'payment_sessions/CUR').pop().data;
+  eq([w.perPerson, w.priceOverride, w.priceOverrideManual, !!w.billFinalAt], [150, 150, true, true]);
+  await page.evaluate(() => { document.getElementById('new-member-name').value = 'สมาชิกใหม่'; addNewMember(); });
+  await wait(page, () => window.__writes.filter(x => x.path === 'payment_sessions/CUR').pop().data.players.length === 4);
+  eq((await writes(page)).filter(x => x.path === 'payment_sessions/CUR').pop().data.perPerson, 150);
+  await page.close2();
+});
+
+await test('19 (F9) parsePlayTime accepts "11:00 น. - 13:00 น."', async () => {
+  const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
+  const r = await page.evaluate(() => [parsePlayTime('⏰ เวลา 11:00 น. - 13:00 น.'), parsePlayTime('เวลา 9.30น.-11.00น.')]);
+  eq(r, [{ playStart: '11:00', playEnd: '13:00' }, { playStart: '09:30', playEnd: '11:00' }]);
   await page.close2();
 });
 
