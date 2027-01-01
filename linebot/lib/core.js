@@ -232,6 +232,16 @@ export function slipNameKeys(name){
   return [full, titles.includes(first) ? '' : first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
 }
 
+/** คนที่จ่ายให้ p (ไม่มี/ไม่ถูกต้อง = จ่ายเอง) · ชั้นเดียว: คนที่ถูกจ่ายให้ไม่เป็นผู้จ่ายของคนอื่น (keep in sync กับ linebot/lib/core.js) */
+export function payRoot(players, p){
+  const r = p && p.payerId ? players.find(x => x && x.id === p.payerId && !x.payerId) : null;
+  return r || p;
+}
+/** ผู้จ่าย + ทุกคนที่ผู้จ่ายคนนี้จ่ายให้ (ในรอบเดียวกัน) */
+export function payGroup(players, root){
+  return players.filter(x => x && payRoot(players, x) === root);
+}
+
 /* ───────────────────────── Firestore REST ───────────────────────── */
 
 function fsBase(env){

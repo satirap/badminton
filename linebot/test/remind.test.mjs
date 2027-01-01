@@ -76,7 +76,7 @@ test('pendingNames: unpaid player with a pending slip alias is excluded from the
   const sessions = pickSessions([{ id: 'S1', data: SESS() }]);
   const cfg = remindConfig(ENV);
   const items = planReminders({ sessions, pending: pend, now: NOW, cfg });
-  assert.deepEqual(items.find(i => i.stage === 'g1').names, ['ฟ้าใส']);
+  assert.deepEqual(items.find(i => i.stage === 'g1').groups.flatMap(g => g.names), ['ฟ้าใส']);
 });
 
 test('stage timing: before due -> none · inside window -> g1 · after LATE_MAX -> skipped', () => {
@@ -149,15 +149,16 @@ test('quota left < group size: no group push, admin push with forward text, resu
   assert.equal(posted.find(p => p.op === 'patch').body.fields.result.stringValue, 'fallback-admin');
 });
 
-test('texts: group has names + per-head fee only (no totals); admin has the total', () => {
-  const item = { stage: 'g1', dateDisplay: '4 มกราคม 2570', per: 120, names: ['ฟ้าใส', 'โอ๊ต'] };
+test('texts: group has names + per-head fee only (no totals for single people); admin has the total', () => {
+  const G = n => ({ payer: n, payerPaid: false, names: [n], count: 1, amount: 120 });
+  const item = { stage: 'g1', dateDisplay: '4 มกราคม 2570', per: 120, groups: [G('ฟ้าใส'), G('โอ๊ต')], count: 2 };
   const g = groupText(item);
   assert.ok(g.includes('ฟ้าใส') && g.includes('โอ๊ต') && g.includes('คนละ 120 บาท'));
   assert.ok(!g.includes('240'), 'no total in group text');
   assert.ok(!/\b240\b/.test(groupText({ ...item, stage: 'g2' })));
   const a = adminText(item, 3);
   assert.ok(a.includes('รวม 240 บาท') && a.includes('สลิปรอตรวจในแอป 3 ใบ'));
-  const many = { ...item, names: Array.from({ length: 35 }, (_, i) => 'ชื่อ' + i) };
+  const many = { ...item, groups: Array.from({ length: 35 }, (_, i) => G('ชื่อ' + i)), count: 35 };
   assert.match(groupText(many), /…และอีก 5 คน/);
   assert.ok(!groupText({ ...item, per: 0 }).includes('คนละ'));
 });
@@ -205,7 +206,7 @@ test('FIX1 pendingNames: title first-word (พี่) never suppresses other "�
   const sessions = pickSessions([{ id: 'S', data: { date: '2027-01-04', dateDisplay: 'x', perPerson: 120, playEnd: '13:00', playStart: '11:00',
     players: [P('พี่ หน่อย'), P('พี่ เอ'), P('พี่ ต้น'), P('โอ๊ต')] } }]);
   const items = planReminders({ sessions, pending: pend, now: bkkMs('2027-01-04', '15:10'), cfg: remindConfig(ENV) });
-  assert.deepEqual(items[0].names, ['พี่ หน่อย', 'พี่ เอ', 'โอ๊ต']);      // เฉพาะชื่อเต็มที่ตรงเท่านั้นที่ถูกตัด
+  assert.deepEqual(items[0].groups.flatMap(g => g.names), ['พี่ หน่อย', 'พี่ เอ', 'โอ๊ต']);      // เฉพาะชื่อเต็มที่ตรงเท่านั้นที่ถูกตัด
 });
 
 test('FIX7 claim doc is keyed by date+stage: a different doc id for the same date does not resend', async () => {
@@ -254,4 +255,79 @@ test('FIX9 no play end in the post: group push never falls in 22:00-08:00 Bangko
   assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '', playStart: '' }, remindConfig({ REMIND_DEFAULT_END: '18:00' })).g1), '2027-01-04T20:00');
   // มี ⏰ ในโพสต์ → ตามเวลาจริง (ไม่เลื่อน)
   assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '23:00', playStart: '20:00' }, cfg).g1), '2027-01-05T01:00');
+});
+
+/* ════════ 5.6.0 — ใครจ่ายให้ใคร ════════ */
+import { payRoot, payGroup } from '../lib/core.js';
+import { reminderGroups } from '../lib/remind.js';
+
+const PP = (name, x = {}) => ({ id: 'p' + name, name, cash: false, transfer: false, ...x });
+const sess56 = players => ({ perPerson: 120, players });
+
+test('56-1 payRoot/payGroup: self / valid payer / missing payer / chain -> self', () => {
+  const ps = [PP('ต้นกล้า'), PP('เพื่อนต้นกล้า', { payerId: 'pต้นกล้า' }), PP('หลง', { payerId: 'pไม่มี' }),
+    PP('ต่อโซ่', { payerId: 'pเพื่อนต้นกล้า' }), PP('ฟ้าใส')];
+  assert.equal(payRoot(ps, ps[0]), ps[0]);
+  assert.equal(payRoot(ps, ps[1]), ps[0]);
+  assert.equal(payRoot(ps, ps[2]), ps[2]);            // ผู้จ่ายหาย → จ่ายเอง
+  assert.equal(payRoot(ps, ps[3]), ps[3]);            // ผู้จ่ายเองมีผู้จ่าย → ไม่มีโซ่
+  assert.deepEqual(payGroup(ps, ps[0]).map(p => p.name), ['ต้นกล้า', 'เพื่อนต้นกล้า']);
+});
+
+test('56-2 reminderGroups: root+friend / root paid / all paid / old doc', () => {
+  const root = PP('ต้นกล้า'), fr = PP('เพื่อนต้นกล้า', { payerId: root.id });
+  assert.deepEqual(reminderGroups(sess56([root, fr])), [{ payer: 'ต้นกล้า', payerPaid: false, names: ['ต้นกล้า', 'เพื่อนต้นกล้า'], count: 2, amount: 240 }]);
+  const paidRoot = { ...root, transfer: true };
+  assert.deepEqual(reminderGroups(sess56([paidRoot, fr])), [{ payer: 'ต้นกล้า', payerPaid: true, names: ['เพื่อนต้นกล้า'], count: 1, amount: 120 }]);
+  assert.deepEqual(reminderGroups(sess56([paidRoot, { ...fr, cash: true }])), []);
+  assert.deepEqual(reminderGroups(sess56([PP('ฟ้าใส'), PP('โอ๊ต')])).map(g => [g.payer, g.count, g.amount]), [['ฟ้าใส', 1, 120], ['โอ๊ต', 1, 120]]);
+});
+
+test('56-3 planReminders: a pending slip from the friend OR the root drops the whole group', () => {
+  const root = PP('ต้นกล้า'), fr = PP('เพื่อนต้นกล้า', { payerId: root.id });
+  const sessions = pickSessions([{ id: 'S', data: { ...SESS(), players: [root, fr, PP('ฟ้าใส')] } }]);
+  const cfg = remindConfig({ ...ENV, REMIND_STAGES: 'g1' });
+  const plan = pend => planReminders({ sessions, pending: new Set(pend), now: NOW, cfg })[0].groups.map(g => g.payer);
+  assert.deepEqual(plan([]), ['ต้นกล้า', 'ฟ้าใส']);
+  assert.deepEqual(plan(['เพื่อนต้นกล้า']), ['ฟ้าใส']);
+  assert.deepEqual(plan(['ต้นกล้า']), ['ฟ้าใส']);
+});
+
+const G56 = [{ payer: 'ต้นกล้า', payerPaid: false, names: ['ต้นกล้า', 'เพื่อนต้นกล้า'], count: 2, amount: 240 },
+             { payer: 'มะปราง', payerPaid: true, names: ['น้องมะปราง'], count: 1, amount: 120 },
+             { payer: 'ฟ้าใส', payerPaid: false, names: ['ฟ้าใส'], count: 1, amount: 120 }];
+const ITEM56 = { stage: 'g1', dateDisplay: '4 มกราคม 2570', per: 120, groups: G56, count: 4 };
+
+test('56-4 OWNER CHOICE: group text shows each payer WITH the friends and the combined amount', () => {
+  const g = groupText(ITEM56);
+  assert.ok(g.includes('• ต้นกล้า + เพื่อนต้นกล้า (รวม 2 คน 240 บาท)'), g);
+  assert.ok(g.includes('• มะปราง จ่ายให้ น้องมะปราง (รวม 1 คน 120 บาท)'), g);
+  assert.ok(g.includes('• ฟ้าใส\n') || g.includes('• ฟ้าใส'), g);
+  assert.ok(!g.includes('ฟ้าใส (รวม'), 'single person has no amount');
+  assert.ok(g.includes('คนละ 120 บาท'));
+  assert.ok(groupText({ ...ITEM56, stage: 'g2' }).includes('• ต้นกล้า + เพื่อนต้นกล้า (รวม 2 คน 240 บาท)'));
+});
+
+test('56-5 admin DM keeps the full list per payer and the total', () => {
+  const a = adminText(ITEM56, 2);
+  assert.ok(a.includes('ต้นกล้า: ต้นกล้า, เพื่อนต้นกล้า = 240 บาท'));
+  assert.ok(a.includes('มะปราง: น้องมะปราง = 120 บาท'));
+  assert.ok(a.includes('รวม 480 บาท') && a.includes('4 คน') && a.includes('สลิปรอตรวจในแอป 2 ใบ'));
+});
+
+test('56-6 dry run / claim / response body: no names; claim count = total unpaid people', async () => {
+  const st = { claimed: new Set(), pushes: [], used: 0, claimBodies: [] };
+  const sessions = [doc('G', '2027-01-04', [PP('ต้นกล้า'), PP('เพื่อนต้นกล้า', { payerId: 'pต้นกล้า' }), PP('ฟ้าใส')])];
+  const base = fixRoutes({ ...st, sessions });
+  const routes = base.map(r => r[1].source.includes('slip_reminders\\?documentId') ? ['POST', r[1], req => { st.claimBodies.push(JSON.parse(req.body)); return r[2](req); }] : r);
+  // payerId ต้องผ่านการถอดรหัส: ใช้ doc ที่มี payerId ใน fields
+  const withPayer = sessionDoc('G', { ...SESS(), players: [PP('ต้นกล้า'), PP('เพื่อนต้นกล้า', { payerId: 'pต้นกล้า' }), PP('ฟ้าใส')] });
+  withPayer.document.fields.players.arrayValue.values[1].mapValue.fields.payerId = { stringValue: 'pต้นกล้า' };
+  const f = fakeFetch(routes.map(r => r[1].source.includes('runQuery') ? ['POST', r[1], rq => ({ json: JSON.parse(rq.body).structuredQuery.from[0].collectionId === 'payment_sessions' ? [withPayer] : [] })] : r));
+  const out = await handleRemindRequest({ secret: 'sec' }, { ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: f, now: NOW });
+  assert.equal(out.body.sent[0].result, 'sent');
+  assert.equal(st.claimBodies[0].fields.count.integerValue, '3');
+  for(const n of ['ต้นกล้า', 'เพื่อนต้นกล้า', 'ฟ้าใส']) assert.ok(!JSON.stringify(out.body).includes(n));
+  const push = f.calls.find(c => /message\/push/.test(c.url));
+  assert.ok(JSON.parse(push.body).messages[0].text.includes('• ต้นกล้า + เพื่อนต้นกล้า (รวม 2 คน 240 บาท)'));
 });

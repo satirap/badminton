@@ -9,12 +9,12 @@ test('slipNorm fixtures', () => { for(const [i, o] of FIXTURE.norm) assert.equal
 test('slipKeys fixtures', () => { for(const [i, o] of FIXTURE.keys) assert.deepEqual(slipKeys(i), o); });
 test('slipNameKeys fixtures', () => { for(const [i, o] of FIXTURE.nameKeys) assert.deepEqual(slipNameKeys(i), o); });
 
-test('payment.html has identical slipNorm/slipKeys/slipNameKeys source (keep in sync)', () => {
+test('payment.html has identical slipNorm/slipKeys/slipNameKeys/payRoot/payGroup source (keep in sync)', () => {
   const html = fs.readFileSync(new URL('../../payment.html', import.meta.url), 'utf8');
   const core = fs.readFileSync(new URL('../lib/core.js', import.meta.url), 'utf8');
   const body = (src, name) => {
     const m = new RegExp(`function ${name}\\([^)]*\\)\\{[\\s\\S]*?\\n\\}`).exec(src);
     assert.ok(m, name); return m[0].replace(/\s+/g, '');
   };
-  for(const n of ['slipNorm', 'slipKeys', 'slipNameKeys']) assert.equal(body(html, n), body(core, n), n);
+  for(const n of ['slipNorm', 'slipKeys', 'slipNameKeys', 'payRoot', 'payGroup']) assert.equal(body(html, n), body(core, n), n);
 });
