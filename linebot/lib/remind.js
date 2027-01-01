@@ -1,0 +1,253 @@
+/**
+ * เตือนค้างจ่าย (5.5.0)
+ * เรียกจาก GitHub Actions → POST /api/remind (ทุก 30 นาที) · ทุกขั้นเป็น idempotent
+ * กติกา:
+ *   - อ่าน payment_sessions / slip_payments / slip_aliases อย่างเดียว · เขียนได้เฉพาะ slip_reminders
+ *   - response (ที่ไปโผล่ใน log ของ GitHub Actions ซึ่งเป็น public) มี "จำนวน" เท่านั้น ห้ามมีชื่อ/ยอดเงินรายคน
+ *   - ชื่อไปได้เฉพาะ LINE และ log ของ Vercel (private)
+ *   - ส่งแบบ at-most-once: จอง slip_reminders/{sessionId}_{stage} ก่อนส่ง · ส่งไม่สำเร็จไม่ลองซ้ำ (กันสแปม)
+ * เวลาทั้งหมด Asia/Bangkok (+07:00 ไม่มี DST)
+ */
+import {
+  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm, slipNameKeys,
+  linePush, lineQuotaLeft, lineGroupCount, SLIP_COLLECTION,
+} from './core.js';
+
+export const REMIND_COLLECTION = 'slip_reminders';
+const ALL_STAGES = ['g1', 'g2', 'admin'];
+const NAME_CAP = 30;
+
+/* ───────────── config ───────────── */
+
+function hhmm(env, name, def){
+  const v = env[name];
+  if(v === undefined || v === null || v === '') return def;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v).trim());
+  if(m && +m[1] <= 23 && +m[2] <= 59) return `${m[1].padStart(2, '0')}:${m[2]}`;
+  console.warn(`[remind] ${name} ไม่ถูกต้อง ใช้ค่าเริ่มต้น ${def}`);
+  return def;
+}
+
+function posInt(env, name, def){
+  const v = env[name];
+  if(v === undefined || v === '') return def;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def;
+}
+
+export function remindConfig(env){
+  const stagesRaw = env.REMIND_STAGES === undefined || env.REMIND_STAGES === ''
+    ? 'g1,admin' : String(env.REMIND_STAGES);
+  const stages = new Set(stagesRaw.split(',').map(x => x.trim().toLowerCase()).filter(x => ALL_STAGES.includes(x)));
+  const morningAt = hhmm(env, 'REMIND_MORNING_AT', '09:00');
+  let adminAt = hhmm(env, 'REMIND_ADMIN_AT', '12:00');
+  if(adminAt < morningAt) adminAt = morningAt;          // admin ต้องไม่มาก่อน g2
+  return {
+    playEnd: hhmm(env, 'REMIND_DEFAULT_END', '22:00'),
+    afterMin: posInt(env, 'REMIND_AFTER_MIN', 120),
+    morningAt, adminAt,
+    lateMaxMin: posInt(env, 'REMIND_LATE_MAX_MIN', 360),
+    lookbackDays: posInt(env, 'REMIND_LOOKBACK_DAYS', 3),
+    stages,
+    dryRun: env.REMIND_DRY_RUN === '1',
+    groupId: env.LINE_GROUP_ID || '',
+    adminUserId: env.ADMIN_LINE_USER_ID || '',
+  };
+}
+
+/* ───────────── pure helpers ───────────── */
+
+export const bkkMs = (iso, time, addDays = 0) => Date.parse(`${iso}T${time}:00+07:00`) + addDays * 864e5;
+export const bkkToday = now => new Date(now + 7 * 3600e3).toISOString().slice(0, 10);
+
+const validTime = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+
+/** เวลาครบกำหนดของแต่ละขั้น (ms) */
+export function stageDue(session, cfg){
+  const end = validTime(session.playEnd) ? session.playEnd : cfg.playEnd;
+  const over = validTime(session.playStart) && end < session.playStart ? 1 : 0;   // เล่นข้ามเที่ยงคืน
+  const g1 = bkkMs(session.date, end, over) + cfg.afterMin * 60000;
+  const g2 = bkkMs(session.date, cfg.morningAt, 1);
+  const admin = Math.max(bkkMs(session.date, cfg.adminAt, 1), g2);
+  return { g1, g2, admin };
+}
+
+export function unpaidPlayers(s){
+  return (s.players || []).filter(p => p && String(p.name || '').trim() && !p.cash && !p.transfer);
+}
+
+/** 1 วัน = 1 เอกสาร: เอาอันที่มีผู้เล่นมากสุด (เท่ากัน → updatedAt ล่าสุด) · ทิ้งอันที่ไม่มีผู้เล่น
+ *  docs = [{id, data}] (data ถอดรหัสแล้ว) */
+export function pickSessions(docs){
+  const best = new Map();
+  const t = d => (d.updatedAt instanceof Date ? d.updatedAt.getTime() : 0);
+  for(const { id, data } of docs){
+    const n = Array.isArray(data.players) ? data.players.length : 0;
+    if(!n || !data.date) continue;
+    const cur = best.get(data.date);
+    if(!cur || n > cur.n || (n === cur.n && t(data) > t(cur.data))) best.set(data.date, { id, data, n });
+  }
+  return [...best.values()].map(({ id, data }) => ({
+    id, date: data.date, dateDisplay: data.dateDisplay || data.date,
+    perPerson: Number(data.perPerson) || 0,
+    players: data.players, playStart: data.playStart || '', playEnd: data.playEnd || '',
+  })).sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+/** ชื่อ (normalize แล้ว) ของคนที่เพิ่งส่งสลิปที่แอดมินยังไม่ได้จัดการ → ไม่ต้องตามซ้ำ
+ *  slips = data ของสลิป status 'new' · aliasDocs = Map(key → [ชื่อที่เคยจับคู่]) */
+export function pendingNames(slips, aliasDocs){
+  const out = new Set();
+  for(const s of slips){
+    const k = slipKeys(s);
+    const byName = k.n && aliasDocs.get(k.n);
+    const names = (byName && byName.length ? byName : (k.u && aliasDocs.get(k.u))) || [];
+    for(const n of names) slipNameKeys(n).forEach(x => out.add(x));
+    const ln = slipNorm(s.lineName);
+    if(ln) out.add(ln);
+  }
+  return out;
+}
+
+export function planReminders({ sessions, pending, now, cfg }){
+  const items = [];
+  for(const s of sessions){
+    const due = stageDue(s, cfg);
+    const names = unpaidPlayers(s)
+      .filter(p => !slipNameKeys(p.name).some(k => pending.has(k)))
+      .map(p => String(p.name).trim());
+    if(!names.length) continue;
+    for(const stage of ALL_STAGES){
+      if(!cfg.stages.has(stage)) continue;
+      const target = stage === 'admin' ? cfg.adminUserId : cfg.groupId;
+      if(!target) continue;
+      if(!(due[stage] <= now && now < due[stage] + cfg.lateMaxMin * 60000)) continue;
+      items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: s.perPerson, names });
+    }
+  }
+  return items;
+}
+
+const shown = names => names.slice(0, NAME_CAP);
+const more = names => (names.length > NAME_CAP ? `\n…และอีก ${names.length - NAME_CAP} คน` : '');
+
+export function groupText(item){
+  const ns = shown(item.names);
+  if(item.stage === 'g2'){
+    return `☀️ อรุณสวัสดิ์ เตือนค่าตีรอบ ${item.dateDisplay} อีกครั้งนะ\nยังไม่พบยอดของ: ${ns.join(', ')}${more(item.names)}\n` +
+      `${item.per > 0 ? `คนละ ${item.per} บาท ` : ''}ส่งสลิปในกลุ่มได้เลย ขอบคุณมาก 🙏`;
+  }
+  return `🏸 ขอบคุณที่มาตีรอบ ${item.dateDisplay} นะ\nยังไม่พบยอดโอนของ:\n${ns.map(n => `• ${n}`).join('\n')}${more(item.names)}\n` +
+    `${item.per > 0 ? `ค่าตีคนละ ${item.per} บาท โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏` : 'โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏'}\n(จ่ายสด/ส่งสลิปแล้ว ไม่ต้องทำอะไรเพิ่ม)`;
+}
+
+export function adminText(item, pendingSlipCount, forwardText){
+  const n = item.names.length;
+  let t = `📋 ค้างจ่ายรอบ ${item.dateDisplay}\n${n} คน: ${shown(item.names).join(', ')}${more(item.names)}`;
+  if(item.per > 0) t += `\nรวม ${n * item.per} บาท`;
+  t += `\nสลิปรอตรวจในแอป ${pendingSlipCount} ใบ`;
+  if(forwardText) t += `\n\nโควตา LINE ไม่พอส่งในกลุ่ม — คัดลอกข้อความนี้ไปส่งเอง:\n${forwardText}`;
+  return t;
+}
+
+/* ───────────── run ───────────── */
+
+export async function runReminders(env, deps){
+  const { fetchFn } = deps;
+  const now = deps.now || Date.now();
+  const cfg = remindConfig(env);
+  if(deps.dry) cfg.dryRun = true;
+
+  const since = bkkToday(now - cfg.lookbackDays * 864e5);
+  const sessDocs = await fsRunQuery(env, fetchFn, {
+    from: [{ collectionId: 'payment_sessions' }],
+    where: { fieldFilter: { field: { fieldPath: 'date' }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: since } } },
+    limit: 50,
+  });
+  const sessions = pickSessions(sessDocs.map(d => ({ id: d.id, data: d.data })));
+
+  const slipDocs = await fsRunQuery(env, fetchFn, {
+    from: [{ collectionId: SLIP_COLLECTION }],
+    where: { fieldFilter: { field: { fieldPath: 'status' }, op: 'EQUAL', value: { stringValue: 'new' } } },
+    limit: 100,
+  });
+  const slips = slipDocs.map(d => d.data);
+  const aliasDocs = new Map();
+  for(const s of slips){
+    const k = slipKeys(s);
+    for(const key of [k.n, k.u].filter(Boolean)){
+      if(aliasDocs.has(key)) continue;
+      const doc = await fsGet(env, fetchFn, `slip_aliases/${encodeURIComponent(key)}`);
+      aliasDocs.set(key, doc && Array.isArray(doc.data.names) ? doc.data.names : []);
+    }
+  }
+
+  const items = planReminders({ sessions, pending: pendingNames(slips, aliasDocs), now, cfg });
+  const sent = [];
+  let quota;                                              // undefined = ยังไม่ถาม
+  for(const item of items){
+    const row = result => ({ stage: item.stage, date: item.date, count: item.names.length, result });
+    if(cfg.dryRun){
+      console.log('[remind:dry]', item.stage, item.date, item.names.join(', '));   // ชื่อ: Vercel log เท่านั้น
+      sent.push(row('dry'));
+      continue;
+    }
+    const docId = `${item.sessionId}_${item.stage}`;
+    let claim;
+    try{
+      claim = await fsCreate(env, fetchFn, REMIND_COLLECTION, docId, {
+        sessionId: item.sessionId, stage: item.stage, date: item.date,
+        count: item.names.length, createdAt: new Date(now), result: 'claimed',
+      });
+    }catch(e){ sent.push(row('error:claim')); continue; }
+    if(claim === 'exists'){ sent.push(row('exists')); continue; }
+
+    let result = 'sent';
+    try{
+      if(item.stage === 'admin'){
+        await linePush(env, fetchFn, cfg.adminUserId, adminText(item, slips.length));
+      }else{
+        if(quota === undefined){
+          quota = { left: await lineQuotaLeft(env, fetchFn), count: await lineGroupCount(env, fetchFn, cfg.groupId) };
+        }
+        if(quota.left !== null && quota.count !== null && quota.left < quota.count){
+          if(cfg.adminUserId){
+            await linePush(env, fetchFn, cfg.adminUserId, adminText(item, slips.length, groupText(item)));
+            result = 'fallback-admin';
+          }else result = 'skipped-quota';
+        }else{
+          await linePush(env, fetchFn, cfg.groupId, groupText(item));
+        }
+      }
+    }catch(e){
+      result = `error:${String(e && e.message || e).replace(/\D+/g, ' ').trim() || 'push'}`;
+    }
+    try{
+      await fsPatch(env, fetchFn,
+        `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${REMIND_COLLECTION}/${docId}`,
+        { result, sentAt: new Date(now) }, ['result', 'sentAt']);
+    }catch(e){ console.error('[remind] patch failed', e && e.message); }
+    sent.push(row(result));
+  }
+  return { checked: sessions.length, due: items.length, sent, dryRun: cfg.dryRun };
+}
+
+function safeEqual(a, b){
+  const x = String(a), y = String(b);
+  let diff = x.length ^ y.length;
+  const n = Math.max(x.length, y.length);
+  for(let i = 0; i < n; i++) diff |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+export async function handleRemindRequest({ secret, dry }, env, deps){
+  if(!env.REMIND_SECRET) return { status: 503, body: { ok: false, error: 'disabled' } };
+  if(!safeEqual(secret || '', env.REMIND_SECRET)) return { status: 401, body: { ok: false, error: 'unauthorized' } };
+  try{
+    const out = await runReminders(env, { ...deps, dry: !!dry });
+    return { status: 200, body: { ok: true, ...out } };
+  }catch(e){
+    console.error('[remind] failed', e && e.message);
+    return { status: 500, body: { ok: false, error: 'failed' } };
+  }
+}
