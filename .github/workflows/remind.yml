@@ -1,5 +1,5 @@
-# เตือนค้างจ่าย — เรียก /api/remind ของ bot ทุก 30 นาที (ไม่ตั้ง secret/variable = ข้ามเฉย ๆ ไม่ error)
-# log ของ Actions ใน repo public เป็น public · endpoint ตอบเฉพาะ "จำนวน" ไม่มีชื่อ/ยอดเงิน
+# เตือนค้างจ่าย — เรียก /api/remind ของ bot ทุก 30 นาที (ไม่ตั้ง secret = ข้ามเฉย ๆ ไม่ error)
+# log ของ Actions ใน repo public เป็น public · REMIND_URL เป็น secret (ไม่โผล่ใน log) · log แสดงแค่ status + จำนวน
 # schedule ทำงานเฉพาะ default branch (main) · GitHub ปิด schedule อัตโนมัติหลัง repo เงียบ 60 วัน
 name: slip-reminders
 on:
@@ -20,11 +20,12 @@ jobs:
     timeout-minutes: 3
     steps:
       - env:
-          URL: ${{ vars.REMIND_URL }}
+          URL: ${{ secrets.REMIND_URL }}
           SECRET: ${{ secrets.REMIND_SECRET }}
           DRY: ${{ github.event.inputs.dry_run || '0' }}
         run: |
           if [ -z "$URL" ] || [ -z "$SECRET" ]; then echo "reminders not configured - skipped"; exit 0; fi
-          if ! curl -fsS --max-time 60 -X POST -H "x-remind-secret: $SECRET" "$URL/api/remind?dry=$DRY"; then
-            echo "reminder call failed"; exit 1
-          fi
+          code=$(curl -sS --max-time 60 -o /tmp/r.json -w '%{http_code}' -X POST -H "x-remind-secret: $SECRET" "$URL/api/remind?dry=$DRY") || { echo "reminder call failed"; exit 1; }
+          echo "status $code"
+          case "$code" in 2??) ;; *) exit 1 ;; esac
+          jq -r '"checked=\(.checked // 0) due=\(.due // 0) sent=\([.sent[]? | select(.result == "sent")] | length)"' /tmp/r.json

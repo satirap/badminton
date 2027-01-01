@@ -46,7 +46,7 @@ export function makeQr(transRef = 'TESTREF1234567890AB'){
 
 export const baseEnv = {
   LINE_CHANNEL_SECRET: 'test-secret', LINE_CHANNEL_ACCESS_TOKEN: 'test-token',
-  FIREBASE_PROJECT_ID: 'test-proj', FIREBASE_API_KEY: 'test-key',
+  FIREBASE_PROJECT_ID: 'test-proj', FIREBASE_API_KEY: 'test-key', LINE_GROUP_ID: 'Gtest',
 };
 
 export function imageEvent(){

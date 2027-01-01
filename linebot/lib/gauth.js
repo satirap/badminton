@@ -14,10 +14,17 @@ const b64urlBytes = bytes => {
 };
 const b64urlText = t => b64urlBytes(new TextEncoder().encode(t));
 
+/** ข้อความ error คงที่เสมอ — ห้ามมีชิ้นส่วนของ key/JSON (Node อ้างข้อความต้นทางใน SyntaxError) */
+const BAD_SA = 'bad GOOGLE_SERVICE_ACCOUNT_JSON';
+
 function parseSa(raw){
-  let txt = String(raw).trim();
-  if(!txt.startsWith('{')) txt = new TextDecoder().decode(Uint8Array.from(atob(txt), c => c.charCodeAt(0)));
-  return JSON.parse(txt);
+  try{
+    let txt = String(raw).trim();
+    if(!txt.startsWith('{')) txt = new TextDecoder().decode(Uint8Array.from(atob(txt), c => c.charCodeAt(0)));
+    const sa = JSON.parse(txt);
+    if(!sa || typeof sa !== 'object' || !sa.client_email || !sa.private_key) throw 0;
+    return sa;
+  }catch(e){ throw new Error(BAD_SA); }
 }
 
 async function signJwt(sa, now){
@@ -26,10 +33,12 @@ async function signJwt(sa, now){
   const claims = { iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore',
                    aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600 };
   const input = `${b64urlText(JSON.stringify(head))}.${b64urlText(JSON.stringify(claims))}`;
-  const pem = String(sa.private_key || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
-  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey('pkcs8', der,
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  let key;
+  try{
+    const pem = String(sa.private_key || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+    const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+    key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  }catch(e){ throw new Error(BAD_SA); }
   const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(input)));
   return `${input}.${b64urlBytes(sig)}`;
 }

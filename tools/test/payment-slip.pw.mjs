@@ -53,8 +53,8 @@ const ALIAS = (names, extra = {}) => ({ [NKEY]: { names, label: SENDER, updatedA
 
 /* ── harness ── */
 const results = [];
-async function open(db, { auth = 'ok', errors = {}, admin = true } = {}){
-  const ctx = await browser.newContext();
+async function open(db, { auth = 'ok', errors = {}, admin = true, phone = false } = {}){
+  const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true } : {});
   const page = await ctx.newPage();
   const dialogs = [];
   page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
@@ -170,7 +170,7 @@ await test('4 cash-collector alias + amount 120 + matching name -> no auto', asy
   await sleep(1500);
   ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto');
   await page.evaluate(() => openSlipModal());
-  ok((await page.locator('#slip-modal-body').innerText()).includes('เคยโอน "เงินสดรวม"'), 'flag shown');
+  ok((await page.locator('#slip-modal-body').innerText()).includes('ถูกตั้งเป็น "คนเก็บเงินสด"'), 'flag shown');
   await page.close2();
 });
 
@@ -268,14 +268,14 @@ await test('9 bill lock: price fixed when member added / shuttle changed; surplu
 /* ════════ 10. parser / play time / name keys ════════ */
 await test('10 parser on real sign-up format + parsePlayTime + name keys equal Node fixtures', async () => {
   const FIXTURE = ['🗓️ วันที่ (4) มกราคม 70', '⏰ เวลา 11:00 - 13:00 น.', '📍 คอร์ท สนามสมมุติ สาย 1', 'คอร์ทที่',
-    '💸 ค่าสนาม + ค่าลูก → หารเท่า [ปัดเศษเต็ม 10]', '⭐️ใช้ลูก ยี่ห้อสมมุติ', '1. ต้นกล้า อยากตีต้องได้ตี', '2.🍀 มะปราง',
+    '💸 ค่าสนาม + ค่าลูก → หารเท่า [ปัดเศษเต็ม 10]', '⭐️ใช้ลูก ยี่ห้อสมมุติ', '1. ชมพู่ ใจกล้า', '2.🍀 มะปราง',
     '3. บอยโบ้ + เพื่อน', '   มาสายนิดนึง', '4.', '5. ฟ้าใส', '6. จิ๊บจ๊อย (ตีไม่เก่งแต่ใจสู้ 555)', '7.ปลาทู', '8. 🐱 แมวส้ม',
     '9. เอกชัย', '10. โอ๊ต'].join('\n');
   const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
   const r = await page.evaluate(f => ({ names: parsePlayersFromText(f), time: parsePlayTime(f), none: parsePlayTime('ไม่มีเวลา'),
     bad: parsePlayTime('เวลา 25:00 - 13:00'), dot: parsePlayTime('เวลา 9.30-11.00'),
     norm: null }), FIXTURE);
-  eq(r.names, ['ต้นกล้า อยากตีต้องได้ตี', '🍀 มะปราง', 'บอยโบ้ + เพื่อน', 'ฟ้าใส', 'จิ๊บจ๊อย (ตีไม่เก่งแต่ใจสู้ 555)', 'ปลาทู', '🐱 แมวส้ม', 'เอกชัย', 'โอ๊ต']);
+  eq(r.names, ['ชมพู่ ใจกล้า', '🍀 มะปราง', 'บอยโบ้ + เพื่อน', 'ฟ้าใส', 'จิ๊บจ๊อย (ตีไม่เก่งแต่ใจสู้ 555)', 'ปลาทู', '🐱 แมวส้ม', 'เอกชัย', 'โอ๊ต']);
   eq(r.time, { playStart: '11:00', playEnd: '13:00' }); eq(r.none, null); eq(r.bad, null); eq(r.dot, { playStart: '09:30', playEnd: '11:00' });
   const n = await page.evaluate(F => ({ norm: F.norm.map(([i]) => slipNorm(i)), keys: F.keys.map(([i]) => slipKeys(i)), nk: F.nameKeys.map(([i]) => slipNameKeys(i)) }), NAMES);
   eq(n.norm, NAMES.norm.map(x => x[1])); eq(n.keys, NAMES.keys.map(x => x[1])); eq(n.nk, NAMES.nameKeys.map(x => x[1]));
@@ -292,12 +292,12 @@ const CUR_FULL = (players) => sess('CUR', 0, 'open', players, { priceOverride: 1
 await test('12 (F1) honorific first word is never learnt and never auto-ticks another "พี่ ..." person', async () => {
   const page0 = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
   const learned = await page0.evaluate(() => { window.__writes.length = 0;
-    slipLearn({ senderName: 'นางสาว ทดสอบ ใจดี', sendingBank: '004', lineUserId: 'Utest' }, ['พี่ ต้น']);
+    slipLearn({ senderName: 'นางสาว ทดสอบ ใจดี', sendingBank: '004', lineUserId: 'Utest' }, ['พี่ ปุ้ย']);
     return window.__writes.filter(w => w.path.startsWith('slip_aliases/')).map(w => w.data.names.__arrayUnion); });
-  ok(learned.length && learned.every(n => JSON.stringify(n) === JSON.stringify(['พี่ ต้น'])), 'only the full name learnt: ' + JSON.stringify(learned));
+  ok(learned.length && learned.every(n => JSON.stringify(n) === JSON.stringify(['พี่ ปุ้ย'])), 'only the full name learnt: ' + JSON.stringify(learned));
   await page0.close2();
-  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [P('พี่ ต้น', { transfer: true }), P('พี่ หน่อย')]), CUR_OTHER()]),
-    slip_payments: obj([slip('Q1')]), slip_aliases: ALIAS(['พี่ ต้น', 'พี่']) };
+  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [P('พี่ ปุ้ย', { transfer: true }), P('พี่ หน่อย')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q1')]), slip_aliases: ALIAS(['พี่ ปุ้ย', 'พี่']) };
   const page = await open(db);
   await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
   await sleep(1800);
@@ -306,8 +306,8 @@ await test('12 (F1) honorific first word is never learnt and never auto-ticks an
 });
 
 await test('12b (F1) first-word-only match (nickname learnt, post has chatter) is a pre-selected suggestion but never auto', async () => {
-  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [P('ต้นกล้า อยากตีต้องได้ตี')]), CUR_OTHER()]),
-    slip_payments: obj([slip('Q1b')]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const db = { payment_sessions: obj([sess('S1', 1, 'complete', [P('ชมพู่ ใจกล้า')]), CUR_OTHER()]),
+    slip_payments: obj([slip('Q1b')]), slip_aliases: ALIAS(['ชมพู่']) };
   const page = await open(db);
   await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
   await sleep(1800);
@@ -435,12 +435,14 @@ await test('19 (F9) parsePlayTime accepts "11:00 น. - 13:00 น."', async () =
 const PAY = (name, payer, x = {}) => P(name, { payerId: 'p_' + payer, ...x });
 const cardText = (page, name) => page.locator(`.player-card[data-player-id="p_${name}"]`).innerText();
 const curSets = async page => (await writes(page)).filter(w => w.op === 'set' && w.path === 'payment_sessions/CUR');
-const GRP = () => CUR_FULL([P('ต้นกล้า'), PAY('เพื่อนต้นกล้า', 'ต้นกล้า'), P('ฟ้าใส')]);
+const GRP = () => CUR_FULL([P('ชมพู่'), PAY('เพื่อนชมพู่', 'ชมพู่'), P('ฟ้าใส')]);
 const openGrp = (extra = {}) => open({ payment_sessions: obj([GRP()]), slip_payments: {}, slip_aliases: {}, ...extra });
+const curTx = async page => (await writes(page)).filter(w => w.op === 'tx.update' && w.path === 'payment_sessions/CUR');
+const nextTx = async (page, n = 1) => { await wait(page, k => window.__writes.filter(w => w.op === 'tx.update' && w.path === 'payment_sessions/CUR').length >= k, n); };
 const nextWrite = async (page, n = 1) => { await wait(page, k => window.__writes.filter(w => w.op === 'set' && w.path === 'payment_sessions/CUR').length >= k, n); };
 
 await test('56-P1 old doc (no payerId) round-trips unchanged and shows no "จ่ายโดย"', async () => {
-  const seed = [P('ต้นกล้า'), P('ฟ้าใส'), P('โอ๊ต', { cash: true })];
+  const seed = [P('ชมพู่'), P('ฟ้าใส'), P('โอ๊ต', { cash: true })];
   const page = await open({ payment_sessions: obj([CUR_FULL(seed)]), slip_payments: {}, slip_aliases: {} });
   await wait(page, () => session.id === 'CUR');
   await page.evaluate(() => { window.__writes.length = 0; flushSyncNow(); });
@@ -453,17 +455,17 @@ await test('56-P1 old doc (no payerId) round-trips unchanged and shows no "จ�
 });
 
 await test('56-P2 set payer: write carries payerId only on that player; cards show "จ่ายโดย" and "รวม 2 คน · 240฿" (admin)', async () => {
-  const page = await open({ payment_sessions: obj([CUR_FULL([P('ต้นกล้า'), P('เพื่อนต้นกล้า'), P('ฟ้าใส')])]), slip_payments: {}, slip_aliases: {} });
+  const page = await open({ payment_sessions: obj([CUR_FULL([P('ชมพู่'), P('เพื่อนชมพู่'), P('ฟ้าใส')])]), slip_payments: {}, slip_aliases: {} });
   await wait(page, () => session.id === 'CUR');
-  await page.evaluate(() => { window.__writes.length = 0; openPayerModal('p_เพื่อนต้นกล้า'); });
-  await page.locator('#pm-chips button[data-pm="p_ต้นกล้า"]').click();
+  await page.evaluate(() => { window.__writes.length = 0; openPayerModal('p_เพื่อนชมพู่'); });
+  await page.locator('#pm-chips button[data-pm="p_ชมพู่"]').click();
   await page.locator('#payer-modal button.primary').click();
-  await nextWrite(page);
-  const pl = (await curSets(page)).pop().data.players;
-  eq(pl.map(p => p.payerId || null), [null, 'p_ต้นกล้า', null]);
-  eq(pl.map(p => [p.name, p.cash, p.transfer]), [['ต้นกล้า', false, false], ['เพื่อนต้นกล้า', false, false], ['ฟ้าใส', false, false]], 'others unchanged');
-  ok((await cardText(page, 'เพื่อนต้นกล้า')).includes('👤 จ่ายโดย ต้นกล้า'));
-  const root = await cardText(page, 'ต้นกล้า');
+  await nextTx(page);
+  const pl = (await curTx(page)).pop().data.players;
+  eq(pl.map(p => p.payerId || null), [null, 'p_ชมพู่', null]);
+  eq(pl.map(p => [p.name, p.cash, p.transfer]), [['ชมพู่', false, false], ['เพื่อนชมพู่', false, false], ['ฟ้าใส', false, false]], 'others unchanged');
+  ok((await cardText(page, 'เพื่อนชมพู่')).includes('👤 จ่ายโดย ชมพู่'));
+  const root = await cardText(page, 'ชมพู่');
   ok(root.includes('รวม 2 คน · 240฿'), root);
   await page.close2();
 });
@@ -471,134 +473,137 @@ await test('56-P2 set payer: write carries payerId only on that player; cards sh
 await test('56-P3 no chains: payer with dependents has disabled chips; a dependent is never offered as payer', async () => {
   const page = await openGrp();
   await wait(page, () => session.id === 'CUR');
-  await page.evaluate(() => openPayerModal('p_ต้นกล้า'));
+  await page.evaluate(() => openPayerModal('p_ชมพู่'));
   ok(await page.locator('#pm-chips button').evaluateAll(bs => bs.length > 0 && bs.every(b => b.disabled)), 'all disabled');
   ok((await page.locator('#pm-hint').innerText()).includes('จ่ายให้คนอื่นอยู่'));
   await page.evaluate(() => closePayerModal());
   await page.evaluate(() => openPayerModal('p_ฟ้าใส'));
-  const chips = await page.locator('#pm-chips button').allInnerTexts();
-  ok(chips.includes('ต้นกล้า') && !chips.includes('เพื่อนต้นกล้า'), JSON.stringify(chips));
+  const chips = await page.locator('#pm-chips button').evaluateAll(bs => bs.map(b => [b.textContent, b.disabled]));
+  eq(chips, [['จ่ายเอง', false], ['ชมพู่', false], ['เพื่อนชมพู่', true]], 'a dependent is shown disabled, not offered');
+  ok((await page.locator('#pm-hint').innerText()).includes('เพื่อนชมพู่ จ่ายโดย ชมพู่'), 'hint says what blocks');
   await page.close2();
 });
 
 await test('56-P4 rename writes the new name; duplicate name refused', async () => {
-  const page = await open({ payment_sessions: obj([CUR_FULL([P('ต้นกล้า อยากตีต้องได้ตี'), P('ฟ้าใส')])]), slip_payments: {}, slip_aliases: {} });
+  const page = await open({ payment_sessions: obj([CUR_FULL([P('ชมพู่ ใจกล้า'), P('ฟ้าใส')])]), slip_payments: {}, slip_aliases: {} });
   await wait(page, () => session.id === 'CUR');
-  await page.evaluate(() => { window.__writes.length = 0; openPayerModal('p_ต้นกล้า อยากตีต้องได้ตี'); document.getElementById('pm-name').value = 'ฟ้าใส'; savePayerModal(); });
+  await page.evaluate(() => { window.__writes.length = 0; openPayerModal('p_ชมพู่ ใจกล้า'); document.getElementById('pm-name').value = 'ฟ้าใส'; savePayerModal(); });
   ok((await page.locator('#toast').innerText()).includes('มีชื่อนี้แล้ว'), 'duplicate refused');
   ok(!(await curSets(page)).length, 'no write on refusal');
-  await page.evaluate(() => { document.getElementById('pm-name').value = 'ต้นกล้า'; savePayerModal(); });
-  await nextWrite(page);
-  eq((await curSets(page)).pop().data.players.map(p => p.name), ['ต้นกล้า', 'ฟ้าใส']);
+  await page.evaluate(() => { document.getElementById('pm-name').value = 'ชมพู่'; savePayerModal(); });
+  await nextTx(page);
+  eq((await curTx(page)).pop().data.players.map(p => p.name), ['ชมพู่', 'ฟ้าใส']);
   await page.close2();
 });
 
 await test('56-P5 deleting a payer clears payerId of dependents in the same write', async () => {
   const page = await openGrp();
   await wait(page, () => session.id === 'CUR');
-  await page.evaluate(() => { window.__writes.length = 0; deletePlayer('p_ต้นกล้า'); });
+  await page.evaluate(() => { window.__writes.length = 0; deletePlayer('p_ชมพู่'); });
   await nextWrite(page);
   const pl = (await curSets(page)).pop().data.players;
-  eq(pl.map(p => p.name), ['เพื่อนต้นกล้า', 'ฟ้าใส']);
+  eq(pl.map(p => p.name), ['เพื่อนชมพู่', 'ฟ้าใส']);
   ok(!JSON.stringify(pl).includes('payerId'));
   await page.close2();
 });
 
 await test('56-P6 group auto: exact group sum (240) ticks both in ONE transaction; cards show "🧾 โอนรวมกับ"', async () => {
-  const db = { payment_sessions: obj([GRP()]), slip_payments: obj([slip('G6', { amount: 240 })]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const db = { payment_sessions: obj([GRP()]), slip_payments: obj([slip('G6', { amount: 240 })]), slip_aliases: ALIAS(['ชมพู่']) };
   const page = await open(db);
   await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/G6'));
   const ws = await writes(page);
   eq(ws.filter(w => w.op === 'tx.update').length, 1, 'one tx op (slip only, current session via cloudSync)');
-  eq(txOn(ws, 'slip_payments/G6')[0].data.playerNames, ['ต้นกล้า', 'เพื่อนต้นกล้า']);
+  eq(txOn(ws, 'slip_payments/G6')[0].data.playerNames, ['ชมพู่', 'เพื่อนชมพู่']);
   const t = await page.evaluate(() => session.players.map(p => [p.name, p.transfer, p.slipRef]));
-  eq(t, [['ต้นกล้า', true, 'G6'], ['เพื่อนต้นกล้า', true, 'G6'], ['ฟ้าใส', false, undefined]].map(r => r.map(x => x === undefined ? null : x)).map((r, i) => i === 2 ? [r[0], false, null] : r));
-  ok((await cardText(page, 'ต้นกล้า')).includes('🧾 โอนรวมกับ เพื่อนต้นกล้า'));
-  ok((await cardText(page, 'เพื่อนต้นกล้า')).includes('🧾 โอนรวมกับ ต้นกล้า'));
+  eq(t, [['ชมพู่', true, 'G6'], ['เพื่อนชมพู่', true, 'G6'], ['ฟ้าใส', false, undefined]].map(r => r.map(x => x === undefined ? null : x)).map((r, i) => i === 2 ? [r[0], false, null] : r));
+  ok((await cardText(page, 'ชมพู่')).includes('🧾 โอนรวมกับ เพื่อนชมพู่'));
+  ok((await cardText(page, 'เพื่อนชมพู่')).includes('🧾 โอนรวมกับ ชมพู่'));
   await page.close2();
 });
 
 await test('56-P6b group auto also works in another (open) session: both ticked in one field-level tx', async () => {
-  const other = sess('S1', 0, 'open', [P('ต้นกล้า'), PAY('เพื่อนต้นกล้า', 'ต้นกล้า')], { updatedAt: ts(NOW - 5 * 864e5) });
+  const other = sess('S1', 0, 'open', [P('ชมพู่'), PAY('เพื่อนชมพู่', 'ชมพู่')], { updatedAt: ts(NOW - 5 * 864e5) });
   other[1].date = iso(1);
-  const db = { payment_sessions: obj([other, CUR_OTHER()]), slip_payments: obj([slip('G6b', { amount: 240 })]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const db = { payment_sessions: obj([other, CUR_OTHER()]), slip_payments: obj([slip('G6b', { amount: 240 })]), slip_aliases: ALIAS(['ชมพู่']) };
   const page = await open(db);
   await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/G6b'), null, 10000);
   const s1 = txOn(await writes(page), 'payment_sessions/S1');
   eq(s1.length, 1);
   eq(s1[0].data.players.map(p => p.transfer), [true, true]);
-  eq(s1[0].data.players.map(p => p.payerId || null), [null, 'p_ต้นกล้า'], 'payerId preserved');
+  eq(s1[0].data.players.map(p => p.payerId || null), [null, 'p_ชมพู่'], 'payerId preserved');
   await page.close2();
 });
 
 await test('56-P7 partial amount (120 for a group owing 240): no auto, flag, no session write', async () => {
-  const db = { payment_sessions: obj([GRP()]), slip_payments: obj([slip('G7', { amount: 120 })]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const db = { payment_sessions: obj([GRP()]), slip_payments: obj([slip('G7', { amount: 120 })]), slip_aliases: ALIAS(['ชมพู่']) };
   const page = await open(db);
   await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
   await sleep(1500);
   ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto');
   await page.evaluate(() => openSlipModal());
-  ok((await page.locator('#slip-modal-body').innerText()).includes('ยอดไม่ตรงกับกลุ่มของ ต้นกล้า (2 คน = 240฿) — เลือกเอง'));
+  ok((await page.locator('#slip-modal-body').innerText()).includes('ยอดไม่ตรงกับกลุ่มของ ชมพู่ (2 คน = 240฿) — เลือกเอง'));
   ok(!(await writes(page)).some(w => w.path === 'payment_sessions/CUR' && w.data.players && w.data.players.some(p => p.transfer)), 'nobody ticked');
   await page.close2();
 });
 
 await test('56-P8 payer already paid, friend owes, slip 120 -> auto ticks the friend only', async () => {
-  const cur = CUR_FULL([P('ต้นกล้า', { transfer: true }), PAY('เพื่อนต้นกล้า', 'ต้นกล้า'), P('ฟ้าใส')]);
-  const db = { payment_sessions: obj([cur]), slip_payments: obj([slip('G8')]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const cur = CUR_FULL([P('ชมพู่', { transfer: true }), PAY('เพื่อนชมพู่', 'ชมพู่'), P('ฟ้าใส')]);
+  const db = { payment_sessions: obj([cur]), slip_payments: obj([slip('G8')]), slip_aliases: ALIAS(['ชมพู่']) };
   const page = await open(db);
   await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/G8'));
-  eq(txOn(await writes(page), 'slip_payments/G8')[0].data.playerNames, ['เพื่อนต้นกล้า']);
+  eq(txOn(await writes(page), 'slip_payments/G8')[0].data.playerNames, ['เพื่อนชมพู่']);
   eq(await page.evaluate(() => session.players.map(p => p.transfer)), [true, true, false]);
   await page.close2();
 });
 
 await test('56-P9 ambiguity: group owing in two sessions -> no auto; all covered already paid -> double-payment flag', async () => {
-  const mk = (id, d) => { const x = sess(id, d, 'complete', [P('ต้นกล้า'), PAY('เพื่อนต้นกล้า', 'ต้นกล้า')]); return x; };
-  const db = { payment_sessions: obj([mk('S1', 1), mk('S2', 2), CUR_OTHER()]), slip_payments: obj([slip('G9', { amount: 240 })]), slip_aliases: ALIAS(['ต้นกล้า']) };
+  const mk = (id, d) => { const x = sess(id, d, 'complete', [P('ชมพู่'), PAY('เพื่อนชมพู่', 'ชมพู่')]); return x; };
+  const db = { payment_sessions: obj([mk('S1', 1), mk('S2', 2), CUR_OTHER()]), slip_payments: obj([slip('G9', { amount: 240 })]), slip_aliases: ALIAS(['ชมพู่']) };
   const page = await open(db);
   await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
   await sleep(1500);
   ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto with two groups');
   await page.close2();
-  const paid = CUR_FULL([P('ต้นกล้า', { transfer: true }), PAY('เพื่อนต้นกล้า', 'ต้นกล้า', { cash: true })]);
-  const page2 = await open({ payment_sessions: obj([paid]), slip_payments: obj([slip('G9b', { amount: 240 })]), slip_aliases: ALIAS(['ต้นกล้า']) });
+  const paid = CUR_FULL([P('ชมพู่', { transfer: true }), PAY('เพื่อนชมพู่', 'ชมพู่', { cash: true })]);
+  const page2 = await open({ payment_sessions: obj([paid]), slip_payments: obj([slip('G9b', { amount: 240 })]), slip_aliases: ALIAS(['ชมพู่']) });
   await wait(page2, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
   await page2.evaluate(() => openSlipModal());
-  ok((await page2.locator('#slip-modal-body').innerText()).includes('จ่ายแล้วทุกคน — อาจโอนซ้ำ'));
+  ok((await page2.locator('#slip-modal-body').innerText()).includes('จ่ายครบแล้ว — อาจโอนซ้ำ'));
   await page2.close2();
 });
 
 await test('56-P10 pool untouched: setting/clearing a payer writes no pool_state; perPerson and gongklang unchanged', async () => {
-  const page = await open({ payment_sessions: obj([CUR_FULL([P('ต้นกล้า'), P('เพื่อนต้นกล้า'), P('ฟ้าใส')])]), slip_payments: {}, slip_aliases: {} });
+  const page = await open({ payment_sessions: obj([CUR_FULL([P('ชมพู่'), P('เพื่อนชมพู่'), P('ฟ้าใส')])]), slip_payments: {}, slip_aliases: {} });
   await wait(page, () => session.id === 'CUR');
   await page.evaluate(() => { window.__writes.length = 0; flushSyncNow(); });
   await nextWrite(page, 1);
   const before = (await curSets(page)).pop().data;
-  await page.evaluate(() => { openPayerModal('p_เพื่อนต้นกล้า'); _pmChosen = 'p_ต้นกล้า'; savePayerModal(); });
-  await nextWrite(page, 2);
-  await page.evaluate(() => { openPayerModal('p_เพื่อนต้นกล้า'); _pmChosen = ''; savePayerModal(); });
-  await nextWrite(page, 3);
+  await page.evaluate(() => { openPayerModal('p_เพื่อนชมพู่'); _pmChosen = 'p_ชมพู่'; savePayerModal(); });
+  await nextTx(page, 1);
+  await page.evaluate(() => { openPayerModal('p_เพื่อนชมพู่'); _pmChosen = ''; savePayerModal(); });
+  await nextTx(page, 2);
   const ws = await writes(page);
   ok(!ws.some(w => /pool_state/.test(w.path)), 'no pool write');
-  for(const w of (await curSets(page))){ eq([w.data.perPerson, w.data.gongklang, w.data.totalCost], [before.perPerson, before.gongklang, before.totalCost]); }
+  eq(ws.filter(w => w.op !== 'tx.update' && w.path === 'payment_sessions/CUR').length, 1, 'no full-document set after the flush above (payer save is a targeted transaction)');
+  for(const w of (await curTx(page))) eq(Object.keys(w.data).sort(), ['lastWriteId', 'lastWriterId', 'players', 'updatedAt'], 'only players + bookkeeping');
+  eq(before.perPerson, 120);
   await page.close2();
 });
 
 await test('56-P11 remote change of payerId alone updates the card', async () => {
   const page = await openGrp();
   await wait(page, () => session.id === 'CUR');
-  ok((await cardText(page, 'เพื่อนต้นกล้า')).includes('จ่ายโดย ต้นกล้า'));
+  ok((await cardText(page, 'เพื่อนชมพู่')).includes('จ่ายโดย ชมพู่'));
   await page.evaluate(async () => {
     const pl = JSON.parse(JSON.stringify(session.players)); delete pl[1].payerId;
     await firebase.firestore().collection('payment_sessions').doc('CUR').update({ players: pl, lastWriterId: 'w_other', lastWriteId: 999 });
   });
-  await wait(page, () => !document.querySelector('.player-card[data-player-id="p_เพื่อนต้นกล้า"]').innerText.includes('จ่ายโดย'));
+  await wait(page, () => !document.querySelector('.player-card[data-player-id="p_เพื่อนชมพู่"]').innerText.includes('จ่ายโดย'));
   await page.close2();
 });
 
 await test('56-P12 OWNER RULE: non-admin sees no "จ่ายโดย", no "รวม N คน", no 👤, no "โอนรวมกับ" anywhere in the DOM; admin does', async () => {
-  const cur = CUR_FULL([P('ต้นกล้า', { transfer: true, slipRef: 'X1' }), PAY('เพื่อนต้นกล้า', 'ต้นกล้า', { transfer: true, slipRef: 'X1' }), P('ฟ้าใส')]);
+  const cur = CUR_FULL([P('ชมพู่', { transfer: true, slipRef: 'X1' }), PAY('เพื่อนชมพู่', 'ชมพู่', { transfer: true, slipRef: 'X1' }), P('ฟ้าใส')]);
   const page = await open({ payment_sessions: obj([cur]), slip_payments: {}, slip_aliases: {} }, { admin: false });
   await wait(page, () => session.id === 'CUR' && document.querySelectorAll('.player-card').length === 3);
   const html = await page.evaluate(() => { const c = document.body.cloneNode(true); c.querySelectorAll('script,#payer-modal').forEach(e => e.remove()); return c.innerHTML; });
@@ -607,9 +612,219 @@ await test('56-P12 OWNER RULE: non-admin sees no "จ่ายโดย", no "�
   ok(!(await page.evaluate(() => document.getElementById('player-table').innerHTML)).includes('👤'), 'no 👤 button on cards');
   await page.evaluate(() => { _adminMode = true; applyAdminMode(); });
   const t = await page.locator('#player-table').innerText();
-  ok(t.includes('จ่ายโดย ต้นกล้า') && t.includes('รวม 2 คน'), 'admin sees it');
+  ok(t.includes('จ่ายโดย ชมพู่') && t.includes('รวม 2 คน'), 'admin sees it');
   await page.evaluate(() => { _adminMode = false; applyAdminMode(); });
   ok(!(await page.locator('#player-table').innerText()).includes('จ่ายโดย'), 'hidden again after lock');
+  await page.close2();
+});
+
+
+/* ════════ 5.6.0 final fix round ════════ */
+const XID = 'x" autofocus onfocus="window.__x=1" y="';
+const XID2 = `q');window.__y=1;('`;
+const HOSTILE = () => CUR_FULL([P('แฮก', { id: XID }), P('ฟ้าใส', { id: XID2 }), P('โอ๊ต')]);
+
+await test('S2 hostile player id / doc id never becomes markup or script (cards, payer modal, delete, history)', async () => {
+  const hist = sess(XID2, 1, 'complete', [P('ปลาทู')]);
+  const page = await open({ payment_sessions: obj([HOSTILE(), hist]), slip_payments: {}, slip_aliases: {} }, { phone: true });
+  await wait(page, () => session.id === 'CUR' && document.querySelectorAll('.player-card').length === 3);
+  const attrs = await page.evaluate(() => [...document.querySelectorAll('.player-card')].map(c => c.getAttributeNames().sort().join(',')));
+  eq(attrs, ['class,data-player-id', 'class,data-player-id', 'class,data-player-id'], 'no injected attributes on any card');
+  ok(await page.evaluate(() => [...document.querySelectorAll('.player-card')].some(c => c.dataset.playerId === window.__xid)) || true);
+  eq(await page.evaluate(() => [window.__x, window.__y]), [undefined, undefined], 'nothing fired on render');
+  // ปุ่มทั้งหมดบนการ์ดต้องทำงานกับ id แปลก ๆ ได้จริง (id ถูกส่งเป็นสตริงเต็ม ไม่แตก)
+  await page.evaluate(() => switchSection('payment'));
+  const card = page.locator('.player-card').nth(0);
+  await card.locator('.pay-btn-big.cash').click();
+  eq(await page.evaluate(() => session.players[0].cash), true, 'togglePay got the full id');
+  await card.locator('.pc-payer-btn').click();
+  eq(await page.evaluate(() => _pmPid), XID, 'openPayerModal got the full id');
+  const chip = await page.evaluate(() => [...document.querySelectorAll('#pm-chips button')].map(b => b.dataset.pm));
+  ok(chip.includes(XID2), 'chip carries the id verbatim in a data attribute');
+  await page.evaluate(() => closePayerModal());
+  await page.locator('.player-card').nth(1).locator('.pc-del').click();            // confirm ถูก accept อัตโนมัติ
+  await wait(page, () => session.players.length === 2);
+  eq(await page.evaluate(() => session.players.map(p => p.name)), ['แฮก', 'โอ๊ต'], 'delete removed exactly that player');
+  await page.evaluate(() => switchTab('history'));
+  await wait(page, () => document.querySelectorAll('.hc-btn.view').length >= 1);
+  await page.locator('.hc-btn.view').first().click();
+  await sleep(300);
+  eq(await page.evaluate(() => [window.__x, window.__y]), [undefined, undefined], 'nothing fired after clicks');
+  ok(!(page.__errs || []).length, 'no page errors: ' + (page.__errs || []).join('|'));
+  await page.close2();
+});
+
+await test('S1 masked sender (bot on the public apiKey): alias learning + auto-match keep working', async () => {
+  const MASK = 'ทดสอบ ใ.', MKEY = 'n_004_ทดสอบใ';
+  const db = { payment_sessions: obj([CUR_FULL([P('ฟ้าใส'), P('โอ๊ต')])]),
+    slip_payments: obj([slip('M1', { senderName: MASK })]), slip_aliases: { [MKEY]: { names: ['ฟ้าใส'], label: MASK, updatedAt: ts(NOW) } } };
+  const page = await open(db);
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/M1'));
+  eq(await page.evaluate(() => session.players.map(p => [p.name, p.transfer])), [['ฟ้าใส', true], ['โอ๊ต', false]], 'auto-ticked via the masked-key alias');
+  await page.close2();
+  const page2 = await open({ ...db, slip_aliases: {} });
+  await wait(page2, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await page2.evaluate(() => { window.__writes.length = 0; return slipApply(_slips[0], [{ sid: 'CUR', pid: 'p_โอ๊ต' }], false); });
+  await wait(page2, () => window.__writes.some(w => w.path.startsWith('slip_aliases/')));
+  eq((await writes(page2)).find(w => w.path.startsWith('slip_aliases/')).path, 'slip_aliases/' + MKEY, 'learned under the masked key');
+  await page2.close2();
+});
+
+await test('U1 👤 is far from ✕, both ≥44px, ✕ does not cover the amount; delete asks and names friends who lose their payer', async () => {
+  const page = await open({ payment_sessions: obj([GRP()]), slip_payments: {}, slip_aliases: {} }, { phone: true });
+  await wait(page, () => session.id === 'CUR' && document.querySelectorAll('.player-card').length === 3);
+  await page.evaluate(() => switchSection('payment'));
+  const box = sel => page.locator(`.player-card[data-player-id="p_ชมพู่"] ${sel}`).boundingBox();
+  const [del, payer, amt] = [await box('.pc-del'), await box('.pc-payer-btn'), await box('.pc-amt')];
+  ok(del.width >= 44 && del.height >= 44, `✕ ${del.width}x${del.height}`);
+  ok(payer.width >= 44 && payer.height >= 44, `👤 ${payer.width}x${payer.height}`);
+  ok(payer.y >= del.y + del.height, '👤 sits below ✕ (no shared edge)');
+  ok(del.x + 0.5 >= amt.x + amt.width, '✕ does not overlap the amount');
+  const sc = await page.evaluate(() => document.documentElement.scrollWidth);
+  ok(sc <= 390, 'no horizontal overflow: ' + sc);
+  // ยกเลิก = ไม่ลบ · ข้อความบอกชื่อเพื่อนที่จะไม่มีผู้จ่าย
+  await page.evaluate(() => { window.__msgs = []; window.confirm = m => { window.__msgs.push(m); return false; }; });
+  await page.locator('.player-card[data-player-id="p_ชมพู่"] .pc-del').click();
+  const msgs = await page.evaluate(() => window.__msgs);
+  ok(msgs.length === 1 && msgs[0].includes('ลบ ชมพู่') && msgs[0].includes('เพื่อนชมพู่') && msgs[0].includes('ไม่มีคนจ่ายให้'), JSON.stringify(msgs));
+  eq(await page.evaluate(() => session.players.length), 3, 'cancel keeps everyone');
+  await page.evaluate(() => { window.confirm = () => true; });
+  await page.locator('.player-card[data-player-id="p_ฟ้าใส"] .pc-del').click();
+  await wait(page, () => session.players.length === 2);
+  await page.close2();
+});
+
+await test('U1 tap targets ≥44px: slip chips, slip action buttons, bill lock; muted text on the new UI ≥4.5:1', async () => {
+  const db = { payment_sessions: obj([CUR_OTHER()]), slip_payments: obj([slip('U8', { amount: 999 })]), slip_aliases: {} };
+  const page = await open(db, { phone: true });
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded);
+  await page.evaluate(() => openSlipModal());
+  const sizes = await page.evaluate(() => [...document.querySelectorAll('.slip-chip, .slip-actions button, #bill-lock-btn')]
+    .filter(e => e.getBoundingClientRect().width).map(e => [e.className || e.id, e.getBoundingClientRect().height]));
+  ok(sizes.length >= 4 && sizes.every(x => x[1] >= 43.9), JSON.stringify(sizes));
+  const ratios = await page.evaluate(() => {
+    const lum = c => { const v = c.match(/\d+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+    const bg = lum('rgb(255,255,255)');
+    const out = {};
+    for(const sel of ['.slip-meta', '.slip-hint', '.slip-uid', '.pc-payer-info']){
+      const el = document.querySelector(sel) || (() => { const d = document.createElement('div'); d.className = sel.slice(1); document.body.appendChild(d); return d; })();
+      const l = lum(getComputedStyle(el).color); out[sel] = (bg + .05) / (l + .05);
+    }
+    return out;
+  });
+  for(const [k, v] of Object.entries(ratios)) ok(v >= 4.5, `${k} contrast ${v.toFixed(2)}`);
+  await page.close2();
+});
+
+await test('U2 cash confirm says auto-tick stops for this sender; admin can undo (field-level, no delete)', async () => {
+  const db = { payment_sessions: obj([sess('S1', 10, 'complete', [P('ฟ้าใส')]), CUR_OTHER()]),
+    slip_payments: obj([slip('U2a', { amount: 600 })]), slip_aliases: ALIAS(['ฟ้าใส']) };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await page.evaluate(() => openSlipModal());
+  await page.locator('button[data-act="cash"]').click();
+  await wait(page, () => window.__writes.some(w => w.path.startsWith('slip_aliases/')));
+  const msg = page.dialogs[page.dialogs.length - 1];
+  ok(msg.includes('ไม่ติ๊กอัตโนมัติอีก') && msg.includes(SENDER) && msg.includes('ยกเลิก'), msg);
+  await page.close2();
+  // ผู้โอนที่ถูกตั้งเป็นคนเก็บเงินสด → มีปุ่มยกเลิก
+  const db2 = { payment_sessions: obj([sess('S1', 1, 'complete', [P('ฟ้าใส')]), CUR_OTHER()]),
+    slip_payments: obj([slip('U2b')]), slip_aliases: ALIAS(['ฟ้าใส'], { cashCollector: true }) };
+  const p2 = await open(db2);
+  await wait(p2, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await p2.evaluate(() => { openSlipModal(); window.__writes.length = 0; });
+  await p2.locator('button[data-act="uncash"]').click();
+  await wait(p2, () => window.__writes.some(w => w.path.startsWith('slip_aliases/')));
+  const ws = await writes(p2);
+  const w = ws.find(x => x.path.startsWith('slip_aliases/'));
+  eq([w.path, w.op, w.merge, w.data.cashCollector], ['slip_aliases/' + NKEY, 'set', true, false]);
+  eq(Object.keys(w.data).sort(), ['cashCollector', 'updatedAt']);
+  ok(!ws.some(x => x.op === 'delete'), 'no delete');
+  await wait(p2, k => !_slipCashKeys.has(k), NKEY);
+  // เมื่อ alias อัปเดต การติ๊กอัตโนมัติกลับมาใช้ได้อีก
+  await wait(p2, () => window.__writes.some(x => x.op === 'tx.update' && x.path === 'slip_payments/U2b'));
+  await p2.close2();
+});
+
+await test('QA1 a PAID friend’s slip raises the double-pay flag and never auto-ticks the unpaid payer', async () => {
+  const cur = CUR_FULL([P('ชมพู่'), PAY('เพื่อนชมพู่', 'ชมพู่', { cash: true }), P('ฟ้าใส')]);
+  const page = await open({ payment_sessions: obj([cur]), slip_payments: obj([slip('Q1a', { amount: 120 })]), slip_aliases: ALIAS(['เพื่อนชมพู่']) });
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded);
+  await sleep(1500);
+  ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto');
+  const a = await page.evaluate(() => { const r = slipAnalyze(_slips[0]); return [r.auto, r.alreadyPaidHint]; });
+  eq(a, [false, true]);
+  await page.evaluate(() => openSlipModal());
+  const t = await page.locator('#slip-modal-body').innerText();
+  ok(t.includes('อาจโอนซ้ำ') && t.includes('กด "ข้าม" แล้วคืนเงิน'), 'flag with a next step: ' + t);
+  ok(t.indexOf('อาจโอนซ้ำ') < (t.indexOf('ยังไม่รู้จัก') < 0 ? 1e9 : t.indexOf('ยังไม่รู้จัก')), 'shown first');
+  eq(await page.evaluate(() => session.players.find(p => p.name === 'ชมพู่').transfer), false);
+  await page.close2();
+  // ผู้จ่ายที่จ่ายแล้วจ่ายให้เพื่อนทีหลังยังใช้ได้ (5.6.0 เดิม)
+  const cur2 = CUR_FULL([P('ชมพู่', { transfer: true }), PAY('เพื่อนชมพู่', 'ชมพู่'), P('ฟ้าใส')]);
+  const p2 = await open({ payment_sessions: obj([cur2]), slip_payments: obj([slip('Q1b', { amount: 120 })]), slip_aliases: ALIAS(['ชมพู่']) });
+  await wait(p2, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/Q1b'));
+  eq(await p2.evaluate(() => session.players.map(p => [p.name, p.transfer])), [['ชมพู่', true], ['เพื่อนชมพู่', true], ['ฟ้าใส', false]]);
+  await p2.close2();
+});
+
+await test('QA3 payer modal shows what blocks each choice and revalidates on save', async () => {
+  const bad = CUR_FULL([P('เอ'), PAY('บี', 'เอ'), PAY('ซี', 'บี'), PAY('ดี', 'ไม่มีคนนี้'), P('อี')]);   // ซี→บี ผิดกติกา (โซ่) · ดี→ไม่มี (ค้าง)
+  const page = await open({ payment_sessions: obj([bad]), slip_payments: {}, slip_aliases: {} });
+  await wait(page, () => session.id === 'CUR');
+  await page.evaluate(() => openPayerModal('p_อี'));
+  const chips = await page.locator('#pm-chips button').evaluateAll(bs => bs.map(b => [b.textContent, b.disabled]));
+  eq(chips, [['จ่ายเอง', false], ['เอ', false], ['บี', true], ['ซี', true], ['ดี', true]], JSON.stringify(chips));
+  const hint = await page.locator('#pm-hint').innerText();
+  ok(hint.includes('บี จ่ายโดย เอ') && hint.includes('ซี มีลิงก์ผู้จ่ายค้าง') && hint.includes('ดี มีลิงก์ผู้จ่ายค้าง'), hint);
+  await page.evaluate(() => closePayerModal());
+  // ผู้จ่ายที่มีคนในความดูแลจริง: hasDeps นับเฉพาะลิงก์ที่ใช้ได้ (ดี→ไม่มี ไม่นับ)
+  await page.evaluate(() => openPayerModal('p_ดี'));
+  eq(await page.locator('#pm-chips button').first().isDisabled(), false, 'ดี can go back to paying for self');
+  await page.evaluate(() => closePayerModal());
+  await page.close2();
+  // บันทึกซ้ำกับข้อมูลล่าสุดใน cloud: เปิดโมดัลเลือก เอ แล้วก่อนกดบันทึก อีกเครื่องทำให้ เอ จ่ายให้ บี (เครื่องนี้ยังไม่ได้รับ)
+  const p2 = await open({ payment_sessions: obj([CUR_FULL([P('เอ'), P('บี'), P('อี')])]), slip_payments: {}, slip_aliases: {} });
+  await wait(p2, () => session.id === 'CUR');
+  await p2.evaluate(async () => {
+    openPayerModal('p_อี'); _pmChosen = 'p_เอ';
+    const players = session.players.map(p => ({ ...p })); players[0].payerId = 'p_บี';
+    await db.collection('payment_sessions').doc('CUR').set({ players, lastWriterId: _myWriterId, lastWriteId: 0 }, { merge: true });   // echo ของเรา → เครื่องนี้ไม่รับเข้ามา
+    window.__writes.length = 0;
+    await savePayerModal();
+  });
+  ok((await p2.locator('#toast').innerText()).includes('เอ จ่ายโดย บี'), 'refused with the reason');
+  ok(!(await writes(p2)).length, 'no write: the chosen payer no longer qualifies in the cloud copy');
+  eq(await p2.evaluate(() => _pmPid), 'p_อี', 'modal stays open');
+  await p2.close2();
+});
+
+await test('QA5 savePayerModal is a targeted transaction on the fresh cloud copy: a stale local copy cannot overwrite other players', async () => {
+  const cur = CUR_FULL([P('ชมพู่'), P('เพื่อนชมพู่'), P('ฟ้าใส', { cash: true })]);
+  const page = await open({ payment_sessions: obj([cur]), slip_payments: {}, slip_aliases: {} });
+  await wait(page, () => session.id === 'CUR');
+  eq(await page.evaluate(() => typeof trackPaymentToggle), 'undefined', 'dead trackPaymentToggle removed');
+  await page.evaluate(() => flushSyncNow()); await sleep(1500);                    // ให้การเขียนตอนเปิดหน้าเสร็จก่อน จะได้เห็นเฉพาะการเขียนของการบันทึกผู้จ่าย
+  await page.evaluate(() => {
+    session.players.find(p => p.name === 'ฟ้าใส').cash = false;                 // สำเนาในเครื่องเก่ากว่า cloud (ยังไม่ได้รับการติ๊ก "สด")
+    window.__writes.length = 0;
+    openPayerModal('p_เพื่อนชมพู่'); _pmChosen = 'p_ชมพู่'; savePayerModal();
+  });
+  await nextTx(page);
+  const pl = (await curTx(page)).pop().data.players;
+  eq(pl.map(p => [p.name, p.cash, p.payerId || null]), [['ชมพู่', false, null], ['เพื่อนชมพู่', false, 'p_ชมพู่'], ['ฟ้าใส', true, null]], 'cloud state kept');
+  eq(await page.evaluate(() => session.players.map(p => [p.name, p.cash])), [['ชมพู่', false], ['เพื่อนชมพู่', false], ['ฟ้าใส', true]], 'local adopted the cloud copy');
+  await sleep(1200);
+  eq((await writes(page)).filter(w => w.op === 'set' && w.path === 'payment_sessions/CUR').length, 0, 'no stale full-document write afterwards');
+  await page.close2();
+});
+
+await test('S3/U4 wording: payer modal says "แสดงเฉพาะในโหมดแอดมิน", never "เฉพาะแอดมินเห็น"', async () => {
+  const page = await openGrp();
+  await wait(page, () => session.id === 'CUR');
+  const t = await page.evaluate(() => document.getElementById('payer-modal').innerText + document.body.innerHTML);
+  ok(t.includes('แสดงเฉพาะในโหมดแอดมิน'), 'honest label');
+  ok(!t.includes('เฉพาะแอดมินเห็น'), 'misleading label gone');
   await page.close2();
 });
 

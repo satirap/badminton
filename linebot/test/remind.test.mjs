@@ -6,7 +6,8 @@ import { fakeFetch, baseEnv } from './helpers.mjs';
 
 // ชื่อทั้งหมดเป็นชื่อสมมุติ
 const NOW = bkkMs('2027-01-04', '15:10');              // หลัง g1 (15:00) 10 นาที
-const ENV = { ...baseEnv, REMIND_SECRET: 'sec', LINE_GROUP_ID: 'Gtest', ADMIN_LINE_USER_ID: 'Uadmin', REMIND_STAGES: 'g1,g2,admin' };
+const SEC = 'remind-secret-for-tests-0123456789abcdef';       // ≥ 32 ตัวอักษร
+const ENV = { ...baseEnv, REMIND_SECRET: SEC, LINE_GROUP_ID: 'Gtest', ADMIN_LINE_USER_ID: 'Uadmin', REMIND_STAGES: 'g1,g2,admin' };
 const P = (name, x = {}) => ({ id: 'p' + name, name, cash: false, transfer: false, ...x });
 const SESS = (over = {}) => ({ date: '2027-01-04', dateDisplay: '4 มกราคม 2570', perPerson: 120, playEnd: '13:00', playStart: '11:00',
   players: [P('ฟ้าใส'), P('ปลาทู', { cash: true }), P('โอ๊ต'), P('เอกชัย', { transfer: true }), P('  ')], ...over });
@@ -45,8 +46,10 @@ test('stageDue: g1/g2/admin and fallback to REMIND_DEFAULT_END', () => {
   assert.equal(d2.g1, bkkMs('2027-01-05', '08:00'));   // 22:00 + 120 min = 00:00 → ช่วงเงียบ เลื่อนเป็น 08:00
   const d3 = stageDue(SESS({ playEnd: '' }), remindConfig({ REMIND_DEFAULT_END: '18:30' }));
   assert.equal(d3.g1, bkkMs('2027-01-04', '20:30'));
-  const over = stageDue(SESS({ playStart: '22:00', playEnd: '00:30' }), cfg);        // ข้ามเที่ยงคืน
-  assert.equal(over.g1, bkkMs('2027-01-05', '00:30') + 120 * 60000);
+  const over = stageDue(SESS({ playStart: '22:00', playEnd: '00:30' }), cfg);        // ข้ามเที่ยงคืน → g1 = 02:30 ตกช่วงเงียบ → 08:00
+  assert.equal(over.g1, bkkMs('2027-01-05', '08:00'));
+  const over2 = stageDue(SESS({ playStart: '18:00', playEnd: '03:00' }), remindConfig({ REMIND_AFTER_MIN: '600' }));   // ข้ามเที่ยงคืน ไม่เข้าช่วงเงียบ = ตามเวลาจริง
+  assert.equal(over2.g1, bkkMs('2027-01-05', '13:00'));
 });
 
 test('config defaults: stages g1,admin · default end 22:00 · bad HH:MM falls back', () => {
@@ -103,7 +106,7 @@ test('dry run (env or ?dry=1): zero writes / LINE calls; names in console only, 
     const logs = []; const orig = console.log; console.log = (...a) => logs.push(a.join(' '));
     let out;
     try{
-      out = await handleRemindRequest({ secret: 'sec', dry: mode === 'query' }, { ...ENV, ...(mode === 'env' ? { REMIND_DRY_RUN: '1' } : {}) }, { fetchFn: f, now: NOW });
+      out = await handleRemindRequest({ secret: SEC, dry: mode === 'query' }, { ...ENV, ...(mode === 'env' ? { REMIND_DRY_RUN: '1' } : {}) }, { fetchFn: f, now: NOW });
     }finally{ console.log = orig; }
     assert.equal(out.status, 200);
     assert.equal(out.body.dryRun, true);
@@ -150,7 +153,7 @@ test('quota left < group size: no group push, admin push with forward text, resu
 });
 
 test('texts: group has names + per-head fee only (no totals for single people); admin has the total', () => {
-  const G = n => ({ payer: n, payerPaid: false, names: [n], count: 1, amount: 120 });
+  const G = n => ({ payer: n, payerPaid: false, names: [n], friends: [], count: 1, amount: 120 });
   const item = { stage: 'g1', dateDisplay: '4 มกราคม 2570', per: 120, groups: [G('ฟ้าใส'), G('โอ๊ต')], count: 2 };
   const g = groupText(item);
   assert.ok(g.includes('ฟ้าใส') && g.includes('โอ๊ต') && g.includes('คนละ 120 บาท'));
@@ -168,7 +171,7 @@ test('handleRemindRequest: no REMIND_SECRET -> 503 · wrong secret -> 401 · bod
   assert.equal((await handleRemindRequest({ secret: 'x' }, { ...ENV, REMIND_SECRET: '' }, { fetchFn: f, now: NOW })).status, 503);
   assert.equal((await handleRemindRequest({ secret: 'wrong' }, ENV, { fetchFn: f, now: NOW })).status, 401);
   assert.equal(f.calls.length, 0);
-  const out = await handleRemindRequest({ secret: 'sec', dry: true }, ENV, { fetchFn: fakeFetch(routes()), now: NOW });
+  const out = await handleRemindRequest({ secret: SEC, dry: true }, ENV, { fetchFn: fakeFetch(routes()), now: NOW });
   const body = JSON.stringify(out.body);
   for(const n of ['ฟ้าใส', 'โอ๊ต', 'ปลาทู', 'เอกชัย']) assert.ok(!body.includes(n));
   assert.ok(!/120|240/.test(body.replace(/"date":"[^"]*"/g, '')), 'no amounts');
@@ -176,7 +179,7 @@ test('handleRemindRequest: no REMIND_SECRET -> 503 · wrong secret -> 401 · bod
 
 test('Firestore failure -> 500 failed, no detail leaked', async () => {
   const f = fakeFetch([['POST', /runQuery/, () => ({ status: 500, text: 'secret detail ฟ้าใส' })]]);
-  const out = await handleRemindRequest({ secret: 'sec' }, ENV, { fetchFn: f, now: NOW });
+  const out = await handleRemindRequest({ secret: SEC }, ENV, { fetchFn: f, now: NOW });
   assert.equal(out.status, 500);
   assert.ok(!JSON.stringify(out.body).includes('ฟ้าใส'));
 });
@@ -202,9 +205,9 @@ function fixRoutes(state){
 const grp = st => st.pushes.filter(p => p.to === 'Gtest');
 
 test('FIX1 pendingNames: title first-word (พี่) never suppresses other "พี่ ..." players', () => {
-  const pend = pendingNames([{ senderName: 'ก ข', sendingBank: '004', lineUserId: '', lineName: '' }], new Map([['n_004_กข', ['พี่ ต้น', 'พี่']]]));
+  const pend = pendingNames([{ senderName: 'ก ข', sendingBank: '004', lineUserId: '', lineName: '' }], new Map([['n_004_กข', ['พี่ ปุ้ย', 'พี่']]]));
   const sessions = pickSessions([{ id: 'S', data: { date: '2027-01-04', dateDisplay: 'x', perPerson: 120, playEnd: '13:00', playStart: '11:00',
-    players: [P('พี่ หน่อย'), P('พี่ เอ'), P('พี่ ต้น'), P('โอ๊ต')] } }]);
+    players: [P('พี่ หน่อย'), P('พี่ เอ'), P('พี่ ปุ้ย'), P('โอ๊ต')] } }]);
   const items = planReminders({ sessions, pending: pend, now: bkkMs('2027-01-04', '15:10'), cfg: remindConfig(ENV) });
   assert.deepEqual(items[0].groups.flatMap(g => g.names), ['พี่ หน่อย', 'พี่ เอ', 'โอ๊ต']);      // เฉพาะชื่อเต็มที่ตรงเท่านั้นที่ถูกตัด
 });
@@ -253,8 +256,10 @@ test('FIX9 no play end in the post: group push never falls in 22:00-08:00 Bangko
   const bk = ms => new Date(ms + 7 * 3600e3).toISOString().slice(0, 16);
   assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '', playStart: '' }, cfg).g1), '2027-01-05T08:00');
   assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '', playStart: '' }, remindConfig({ REMIND_DEFAULT_END: '18:00' })).g1), '2027-01-04T20:00');
-  // มี ⏰ ในโพสต์ → ตามเวลาจริง (ไม่เลื่อน)
-  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '23:00', playStart: '20:00' }, cfg).g1), '2027-01-05T01:00');
+  // U3: มี ⏰ ในโพสต์ก็ไม่ push กลางดึก — เลื่อนเป็น 08:00 เหมือนกัน
+  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '23:00', playStart: '20:00' }, cfg).g1), '2027-01-05T08:00');
+  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '22:00', playStart: '20:00' }, cfg).g1), '2027-01-05T08:00');
+  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '13:00', playStart: '11:00' }, cfg).g1), '2027-01-04T15:00');   // ไม่อยู่ช่วงเงียบ = ไม่เลื่อน
 });
 
 /* ════════ 5.6.0 — ใครจ่ายให้ใคร ════════ */
@@ -265,69 +270,71 @@ const PP = (name, x = {}) => ({ id: 'p' + name, name, cash: false, transfer: fal
 const sess56 = players => ({ perPerson: 120, players });
 
 test('56-1 payRoot/payGroup: self / valid payer / missing payer / chain -> self', () => {
-  const ps = [PP('ต้นกล้า'), PP('เพื่อนต้นกล้า', { payerId: 'pต้นกล้า' }), PP('หลง', { payerId: 'pไม่มี' }),
-    PP('ต่อโซ่', { payerId: 'pเพื่อนต้นกล้า' }), PP('ฟ้าใส')];
+  const ps = [PP('ชมพู่'), PP('เพื่อนชมพู่', { payerId: 'pชมพู่' }), PP('หลง', { payerId: 'pไม่มี' }),
+    PP('ต่อโซ่', { payerId: 'pเพื่อนชมพู่' }), PP('ฟ้าใส')];
   assert.equal(payRoot(ps, ps[0]), ps[0]);
   assert.equal(payRoot(ps, ps[1]), ps[0]);
   assert.equal(payRoot(ps, ps[2]), ps[2]);            // ผู้จ่ายหาย → จ่ายเอง
   assert.equal(payRoot(ps, ps[3]), ps[3]);            // ผู้จ่ายเองมีผู้จ่าย → ไม่มีโซ่
-  assert.deepEqual(payGroup(ps, ps[0]).map(p => p.name), ['ต้นกล้า', 'เพื่อนต้นกล้า']);
+  assert.deepEqual(payGroup(ps, ps[0]).map(p => p.name), ['ชมพู่', 'เพื่อนชมพู่']);
 });
 
 test('56-2 reminderGroups: root+friend / root paid / all paid / old doc', () => {
-  const root = PP('ต้นกล้า'), fr = PP('เพื่อนต้นกล้า', { payerId: root.id });
-  assert.deepEqual(reminderGroups(sess56([root, fr])), [{ payer: 'ต้นกล้า', payerPaid: false, names: ['ต้นกล้า', 'เพื่อนต้นกล้า'], count: 2, amount: 240 }]);
+  const root = PP('ชมพู่'), fr = PP('เพื่อนชมพู่', { payerId: root.id });
+  assert.deepEqual(reminderGroups(sess56([root, fr])), [{ payer: 'ชมพู่', payerPaid: false, names: ['ชมพู่', 'เพื่อนชมพู่'], friends: ['เพื่อนชมพู่'], count: 2, amount: 240 }]);
   const paidRoot = { ...root, transfer: true };
-  assert.deepEqual(reminderGroups(sess56([paidRoot, fr])), [{ payer: 'ต้นกล้า', payerPaid: true, names: ['เพื่อนต้นกล้า'], count: 1, amount: 120 }]);
+  assert.deepEqual(reminderGroups(sess56([paidRoot, fr])), [{ payer: 'ชมพู่', payerPaid: true, names: ['เพื่อนชมพู่'], friends: ['เพื่อนชมพู่'], count: 1, amount: 120 }]);
   assert.deepEqual(reminderGroups(sess56([paidRoot, { ...fr, cash: true }])), []);
   assert.deepEqual(reminderGroups(sess56([PP('ฟ้าใส'), PP('โอ๊ต')])).map(g => [g.payer, g.count, g.amount]), [['ฟ้าใส', 1, 120], ['โอ๊ต', 1, 120]]);
 });
 
 test('56-3 planReminders: a pending slip from the friend OR the root drops the whole group', () => {
-  const root = PP('ต้นกล้า'), fr = PP('เพื่อนต้นกล้า', { payerId: root.id });
+  const root = PP('ชมพู่'), fr = PP('เพื่อนชมพู่', { payerId: root.id });
   const sessions = pickSessions([{ id: 'S', data: { ...SESS(), players: [root, fr, PP('ฟ้าใส')] } }]);
   const cfg = remindConfig({ ...ENV, REMIND_STAGES: 'g1' });
   const plan = pend => planReminders({ sessions, pending: new Set(pend), now: NOW, cfg })[0].groups.map(g => g.payer);
-  assert.deepEqual(plan([]), ['ต้นกล้า', 'ฟ้าใส']);
-  assert.deepEqual(plan(['เพื่อนต้นกล้า']), ['ฟ้าใส']);
-  assert.deepEqual(plan(['ต้นกล้า']), ['ฟ้าใส']);
+  assert.deepEqual(plan([]), ['ชมพู่', 'ฟ้าใส']);
+  assert.deepEqual(plan(['เพื่อนชมพู่']), ['ฟ้าใส']);
+  assert.deepEqual(plan(['ชมพู่']), ['ฟ้าใส']);
 });
 
-const G56 = [{ payer: 'ต้นกล้า', payerPaid: false, names: ['ต้นกล้า', 'เพื่อนต้นกล้า'], count: 2, amount: 240 },
-             { payer: 'มะปราง', payerPaid: true, names: ['น้องมะปราง'], count: 1, amount: 120 },
-             { payer: 'ฟ้าใส', payerPaid: false, names: ['ฟ้าใส'], count: 1, amount: 120 }];
+const G56 = [{ payer: 'ชมพู่', payerPaid: false, names: ['ชมพู่', 'เพื่อนชมพู่'], friends: ['เพื่อนชมพู่'], count: 2, amount: 240 },
+             { payer: 'มะปราง', payerPaid: true, names: ['น้องมะปราง'], friends: ['น้องมะปราง'], count: 1, amount: 120 },
+             { payer: 'ฟ้าใส', payerPaid: false, names: ['ฟ้าใส'], friends: [], count: 1, amount: 120 }];
 const ITEM56 = { stage: 'g1', dateDisplay: '4 มกราคม 2570', per: 120, groups: G56, count: 4 };
 
 test('56-4 OWNER CHOICE: group text shows each payer WITH the friends and the combined amount', () => {
   const g = groupText(ITEM56);
-  assert.ok(g.includes('• ต้นกล้า + เพื่อนต้นกล้า (รวม 2 คน 240 บาท)'), g);
-  assert.ok(g.includes('• มะปราง จ่ายให้ น้องมะปราง (รวม 1 คน 120 บาท)'), g);
+  assert.ok(g.includes('• ชมพู่ + เพื่อนชมพู่ ค้างรวม 240 บาท'), g);
+  assert.ok(g.includes('• น้องมะปราง (มะปรางดูแล) ค้าง 120 บาท'), g);      // ผู้จ่ายจ่ายส่วนตัวแล้ว → แสดงเฉพาะยอดของเพื่อน ไม่เหมือนผู้จ่ายค้างด้วย
+  assert.ok(!g.includes('มะปราง จ่ายให้') && !g.includes('รวม 1 คน'), g);
+  assert.ok(g.includes('ถ้าจ่ายแล้ว ขออภัยนะ แจ้งแอดมินได้เลย'), 'softener');
   assert.ok(g.includes('• ฟ้าใส\n') || g.includes('• ฟ้าใส'), g);
   assert.ok(!g.includes('ฟ้าใส (รวม'), 'single person has no amount');
   assert.ok(g.includes('คนละ 120 บาท'));
-  assert.ok(groupText({ ...ITEM56, stage: 'g2' }).includes('• ต้นกล้า + เพื่อนต้นกล้า (รวม 2 คน 240 บาท)'));
+  assert.ok(groupText({ ...ITEM56, stage: 'g2' }).includes('• ชมพู่ + เพื่อนชมพู่ ค้างรวม 240 บาท'));
 });
 
 test('56-5 admin DM keeps the full list per payer and the total', () => {
   const a = adminText(ITEM56, 2);
-  assert.ok(a.includes('ต้นกล้า: ต้นกล้า, เพื่อนต้นกล้า = 240 บาท'));
+  assert.ok(a.includes('ชมพู่: ชมพู่, เพื่อนชมพู่ = 240 บาท'));
   assert.ok(a.includes('มะปราง: น้องมะปราง = 120 บาท'));
   assert.ok(a.includes('รวม 480 บาท') && a.includes('4 คน') && a.includes('สลิปรอตรวจในแอป 2 ใบ'));
 });
 
 test('56-6 dry run / claim / response body: no names; claim count = total unpaid people', async () => {
   const st = { claimed: new Set(), pushes: [], used: 0, claimBodies: [] };
-  const sessions = [doc('G', '2027-01-04', [PP('ต้นกล้า'), PP('เพื่อนต้นกล้า', { payerId: 'pต้นกล้า' }), PP('ฟ้าใส')])];
+  const sessions = [doc('G', '2027-01-04', [PP('ชมพู่'), PP('เพื่อนชมพู่', { payerId: 'pชมพู่' }), PP('ฟ้าใส')])];
   const base = fixRoutes({ ...st, sessions });
   const routes = base.map(r => r[1].source.includes('slip_reminders\\?documentId') ? ['POST', r[1], req => { st.claimBodies.push(JSON.parse(req.body)); return r[2](req); }] : r);
   // payerId ต้องผ่านการถอดรหัส: ใช้ doc ที่มี payerId ใน fields
-  const withPayer = sessionDoc('G', { ...SESS(), players: [PP('ต้นกล้า'), PP('เพื่อนต้นกล้า', { payerId: 'pต้นกล้า' }), PP('ฟ้าใส')] });
-  withPayer.document.fields.players.arrayValue.values[1].mapValue.fields.payerId = { stringValue: 'pต้นกล้า' };
+  const withPayer = sessionDoc('G', { ...SESS(), players: [PP('ชมพู่'), PP('เพื่อนชมพู่', { payerId: 'pชมพู่' }), PP('ฟ้าใส')] });
+  withPayer.document.fields.players.arrayValue.values[1].mapValue.fields.payerId = { stringValue: 'pชมพู่' };
   const f = fakeFetch(routes.map(r => r[1].source.includes('runQuery') ? ['POST', r[1], rq => ({ json: JSON.parse(rq.body).structuredQuery.from[0].collectionId === 'payment_sessions' ? [withPayer] : [] })] : r));
-  const out = await handleRemindRequest({ secret: 'sec' }, { ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: f, now: NOW });
+  const out = await handleRemindRequest({ secret: SEC }, { ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: f, now: NOW });
   assert.equal(out.body.sent[0].result, 'sent');
   assert.equal(st.claimBodies[0].fields.count.integerValue, '3');
-  for(const n of ['ต้นกล้า', 'เพื่อนต้นกล้า', 'ฟ้าใส']) assert.ok(!JSON.stringify(out.body).includes(n));
+  for(const n of ['ชมพู่', 'เพื่อนชมพู่', 'ฟ้าใส']) assert.ok(!JSON.stringify(out.body).includes(n));
   const push = f.calls.find(c => /message\/push/.test(c.url));
-  assert.ok(JSON.parse(push.body).messages[0].text.includes('• ต้นกล้า + เพื่อนต้นกล้า (รวม 2 คน 240 บาท)'));
+  assert.ok(JSON.parse(push.body).messages[0].text.includes('• ชมพู่ + เพื่อนชมพู่ ค้างรวม 240 บาท'));
 });

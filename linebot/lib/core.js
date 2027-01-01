@@ -189,6 +189,15 @@ export async function verifySlip(payload, env, fetchFn){
   }
 }
 
+/** ซ่อนชื่อจริงจากธนาคารเป็น "ชื่อ + ตัวแรกของนามสกุล + ." (เช่น "สมชาย ใ.") · ตัดคำนำหน้า (นาย/นาง/นางสาว/น.ส./Mr ...)
+ *  ใช้เมื่อ bot ยังใช้ API key สาธารณะ (ไม่มี GOOGLE_SERVICE_ACCOUNT_JSON) เพราะ Firestore อ่านได้ทุกคน · ชื่อคำเดียว = คงไว้ */
+export function maskSenderName(name){
+  let t = String(name || '').trim().replace(/^(เด็กชาย|เด็กหญิง|นางสาว|นาย|นาง|น\.ส\.|นส\.|ด\.ช\.|ด\.ญ\.|mr\.?|mrs\.?|ms\.?|miss)\s*/i, '');
+  const parts = t.split(/\s+/).filter(Boolean);
+  if(parts.length < 2) return parts[0] || '';
+  return `${parts[0]} ${Array.from(parts[parts.length - 1])[0]}.`;
+}
+
 /** ผู้รับในสลิปตรงกับบัญชีก๊วนไหม · RECEIVER_MATCH = คำที่ต้องพบ คั่นด้วย , (ชื่อ หรือเลขท้ายบัญชี)
  *  คืน true/false · ไม่ได้ตั้งค่า → null (ไม่ตรวจ) */
 export function receiverMatches(slip, receiverMatch){
@@ -222,7 +231,7 @@ export function slipKeys(s){
   return keys;
 }
 
-/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกช่วย "เดา" เมื่อโพสต์ลงชื่อมีคำต่อท้าย เช่น "ต้น อยากตีต้องได้ตี"
+/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกช่วย "เดา" เมื่อโพสต์ลงชื่อมีคำต่อท้าย เช่น "ชมพู่ ใจกล้า"
  *  คำแรกใช้เมื่อยาว ≥ 2 ต่างจากชื่อเต็ม และไม่ใช่คำนำหน้า (พี่/น้อง/คุณ ...) · ใช้เป็นข้อเสนอเท่านั้น ห้ามติ๊กอัตโนมัติ
  *  (keep in sync กับ payment.html) */
 export function slipNameKeys(name){
@@ -232,7 +241,7 @@ export function slipNameKeys(name){
   return [full, titles.includes(first) ? '' : first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
 }
 
-/** คนที่จ่ายให้ p (ไม่มี/ไม่ถูกต้อง = จ่ายเอง) · ชั้นเดียว: คนที่ถูกจ่ายให้ไม่เป็นผู้จ่ายของคนอื่น (keep in sync กับ linebot/lib/core.js) */
+/** คนที่จ่ายให้ p (ไม่มี/ไม่ถูกต้อง = จ่ายเอง) · ชั้นเดียว: คนที่ถูกจ่ายให้ไม่เป็นผู้จ่ายของคนอื่น (keep in sync กับ payment.html) */
 export function payRoot(players, p){
   const r = p && p.payerId ? players.find(x => x && x.id === p.payerId && !x.payerId) : null;
   return r || p;
@@ -456,7 +465,7 @@ function shouldReply(env, isProblem){
 
 function inAllowedGroup(env, source){
   if(!source || source.type !== 'group') return false;
-  return !env.LINE_GROUP_ID || source.groupId === env.LINE_GROUP_ID;
+  return !!env.LINE_GROUP_ID && source.groupId === env.LINE_GROUP_ID;   // ไม่ตั้ง LINE_GROUP_ID = ไม่รับสลิปจากกลุ่มไหนเลย (กันคนเอา OA ไปใส่กลุ่มตัวเอง)
 }
 
 async function handleImage(event, env, deps){
@@ -488,11 +497,13 @@ async function handleImage(event, env, deps){
   const lineName = await lineDisplayName(env, fetchFn, event.source);
   const transAt = slip && slip.transAt && Number.isFinite(Date.parse(slip.transAt)) ? new Date(slip.transAt) : null;
 
+  // Firestore ยังอ่านได้สาธารณะจนกว่า bot จะใช้ service account + publish rules → ไม่เก็บชื่อเต็มจากธนาคารในโหมด API key
+  const senderName = slip ? (env.GOOGLE_SERVICE_ACCOUNT_JSON ? slip.senderName : maskSenderName(slip.senderName)) : '';
   const created = await fsCreate(env, fetchFn, SLIP_COLLECTION, qr.transRef, {
     transRef:    qr.transRef,
     sendingBank: (slip && slip.sendingBank) || qr.sendingBank,
     amount:      slip ? slip.amount : null,
-    senderName:  slip ? slip.senderName : '',
+    senderName,
     verified:    !!slip,
     verifyError: slip ? '' : v.code,
     providerDup: !!(v.ok && v.providerDup),
@@ -524,7 +535,7 @@ async function handleImage(event, env, deps){
     return 'stored-wrong-receiver';
   }
   if(shouldReply(env, false)) await lineReply(env, fetchFn, event.replyToken,
-    `✅ รับสลิป ${fmtAmount(slip.amount)} บาท${slip.senderName ? `\nจาก ${slip.senderName}` : ''}`);
+    `✅ รับสลิป ${fmtAmount(slip.amount)} บาท${senderName ? `\nจาก ${senderName}` : ''}`);
   return 'stored';
 }
 
@@ -572,7 +583,16 @@ export async function handleWebhook(req, env, deps){
   const results = [];
   for(const event of (body.events || [])){
     try{ results.push(await handleEvent(event, env, d)); }
-    catch(e){ console.error('[event] failed', e); results.push('error:' + (e && e.message || e)); }
+    catch(e){
+      const msg = String(e && e.message || e);
+      console.error('[event] failed', e);
+      results.push('error:' + msg);
+      if(/^firestore .* (401|403)$/.test(msg)){          // rules ปิดไม่ให้ bot เขียน (ยังไม่ได้ใช้ service account?) → บอกสมาชิก ไม่ปล่อยเงียบ
+        console.error('[fs] DENIED — ตรวจ GOOGLE_SERVICE_ACCOUNT_JSON / rules (log ควรขึ้น [fs] auth=sa)');
+        if(event.message && event.message.type === 'image' && shouldReply(env, true))
+          await lineReply(env, d.fetchFn, event.replyToken, '🧾 ระบบบันทึกสลิปขัดข้อง แอดมินจะตรวจให้');
+      }
+    }
   }
   // ตอบ 200 เสมอเมื่อลายเซ็นถูก — LINE ไม่ต้องส่งซ้ำ (กันสลิปเดิมถูกประมวลผลวน)
   return { status: 200, results };

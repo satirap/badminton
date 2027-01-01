@@ -15,7 +15,6 @@ import {
 
 export const REMIND_COLLECTION = 'slip_reminders';
 const ALL_STAGES = ['g1', 'g2', 'admin'];
-const NAME_CAP = 30;
 
 /* ───────────── config ───────────── */
 
@@ -70,14 +69,22 @@ function outOfQuiet(ms){
   return ms;
 }
 
-/** เวลาครบกำหนดของแต่ละขั้น (ms) · โพสต์ไม่มี ⏰ เวลา (ใช้เวลาเลิกสำรอง) → ไม่ push เข้ากลุ่มช่วง 22:00-08:00 */
+/** ช่วงเงียบ: ข้อความเข้ากลุ่มทุกครั้ง (g1/g2) ไม่ตกใน 22:00-08:00 ไม่ว่าโพสต์จะมีเวลาเลิกหรือไม่ → เลื่อนเป็น 08:00 */
+export const inQuiet = ms => outOfQuiet(ms) !== ms;
+
+/** ถ้าช่วงหน้าต่างส่ง [start, start+len) คร่อมช่วงเงียบ 22:00-08:00 → ต่อหน้าต่างออกไปเท่าช่วงเงียบ (ไม่ให้ g1 ที่ครบ 21:58 หลุดเพราะถูกกันไว้ตอน 22:07) */
+function quietOverlapMs(start, len){
+  const min = (((start + 7 * 3600e3) % 864e5) + 864e5) % 864e5 / 60000;
+  const toQuiet = (22 * 60 - min) * 60000;                 // start อยู่นอกช่วงเงียบเสมอสำหรับ g1/g2
+  return toQuiet >= 0 && toQuiet < len ? 10 * 3600e3 : 0;
+}
+
+/** เวลาครบกำหนดของแต่ละขั้น (ms) · g1/g2 เข้ากลุ่ม → เลื่อนพ้นช่วงเงียบเสมอ (admin = ข้อความส่วนตัวถึงเจ้าของ ไม่เลื่อน) */
 export function stageDue(session, cfg){
-  const hasEnd = validTime(session.playEnd);
-  const end = hasEnd ? session.playEnd : cfg.playEnd;
+  const end = validTime(session.playEnd) ? session.playEnd : cfg.playEnd;
   const over = validTime(session.playStart) && end < session.playStart ? 1 : 0;   // เล่นข้ามเที่ยงคืน
-  let g1 = bkkMs(session.date, end, over) + cfg.afterMin * 60000;
-  if(!hasEnd) g1 = outOfQuiet(g1);
-  const g2 = bkkMs(session.date, cfg.morningAt, 1);
+  const g1 = outOfQuiet(bkkMs(session.date, end, over) + cfg.afterMin * 60000);
+  const g2 = outOfQuiet(bkkMs(session.date, cfg.morningAt, 1));
   const admin = Math.max(bkkMs(session.date, cfg.adminAt, 1), g2);
   return { g1, g2, admin };
 }
@@ -93,12 +100,16 @@ export function reminderGroups(s){
   for(const p of unpaidPlayers(s)){
     const root = payRoot(ps, p);
     if(!map.has(root)) map.set(root, []);
-    map.get(root).push(String(p.name).trim());
+    map.get(root).push(p);
   }
-  return [...map].map(([root, names]) => ({
-    payer: String(root.name || '').trim() || names[0], payerPaid: !!(root.cash || root.transfer),
-    names, count: names.length, amount: names.length * per,
-  }));
+  return [...map].map(([root, list]) => {
+    const names = list.map(p => String(p.name).trim());
+    return {
+      payer: String(root.name || '').trim() || names[0], payerPaid: !!(root.cash || root.transfer),
+      names, friends: list.filter(p => p !== root).map(p => String(p.name).trim()),   // แยกตามตัวบุคคล ไม่ใช่ตามชื่อ (ชื่อซ้ำได้)
+      count: names.length, amount: names.length * per,                               // amount = ยอดที่ยังค้างจริง (ผู้จ่ายที่จ่ายแล้วไม่นับ)
+    };
+  });
 }
 
 /** 1 วัน = 1 เอกสาร: เอาอันที่มีผู้เล่นมากสุด (เท่ากัน → updatedAt ล่าสุด) · ทิ้งอันที่ไม่มีผู้เล่น
@@ -149,7 +160,10 @@ export function planReminders({ sessions, pending, now, cfg }){
       const target = stage === 'admin' ? cfg.adminUserId : cfg.groupId;
       if(!target) continue;
       if(s.multi && stage !== 'admin') continue;
-      if(!(due[stage] <= now && now < due[stage] + cfg.lateMaxMin * 60000)) continue;
+      const isGroup = stage !== 'admin';
+      if(isGroup && inQuiet(now)) continue;                    // ไม่ push เข้ากลุ่ม 22:00-08:00 เด็ดขาด (รอบถัดไปหลัง 08:00 ส่งแทน)
+      const end = due[stage] + cfg.lateMaxMin * 60000 + (isGroup ? quietOverlapMs(due[stage], cfg.lateMaxMin * 60000) : 0);
+      if(!(due[stage] <= now && now < end)) continue;
       items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: s.perPerson, groups, count });
     }
   }
@@ -157,14 +171,14 @@ export function planReminders({ sessions, pending, now, cfg }){
 }
 
 const CAP = 30;
-/** ต่อกลุ่ม: "• ต้นกล้า" · ผู้จ่ายค้าง + เพื่อน "• ต้นกล้า + เอ, บี (รวม 3 คน 360 บาท)" · ผู้จ่ายจ่ายแล้ว "• ต้นกล้า จ่ายให้ เอ (รวม 1 คน 120 บาท)"
+/** ต่อกลุ่ม (ระบุชัดว่า "ค้าง" เท่าไหร่ · ยอดนับเฉพาะคนที่ยังไม่จ่าย):
+ *  คนเดียว "• ชมพู่" · ผู้จ่ายค้าง + เพื่อน "• ชมพู่ + เอ, บี ค้างรวม 360 บาท" · ผู้จ่ายจ่ายส่วนตัวแล้ว "• เอ, บี (ชมพู่ดูแล) ค้าง 240 บาท"
  *  (ในกลุ่ม LINE แสดงชื่อเพื่อนด้วย ตามที่เจ้าของเลือก) */
 function groupLine(g){
-  const friends = g.names.filter(n => n !== g.payer);
-  if(!friends.length) return `• ${g.payer}`;
-  const sum = `รวม ${g.count} คน${g.amount > 0 ? ` ${g.amount} บาท` : ''}`;
-  return g.payerPaid ? `• ${g.payer} จ่ายให้ ${friends.join(', ')} (${sum})`
-                     : `• ${g.payer} + ${friends.join(', ')} (${sum})`;
+  if(!g.friends.length) return `• ${g.payer}`;
+  const amt = g.amount > 0 ? `${g.amount} บาท` : '';
+  return g.payerPaid ? `• ${g.friends.join(', ')} (${g.payer}ดูแล)${amt ? ` ค้าง ${amt}` : ''}`
+                     : `• ${g.payer} + ${g.friends.join(', ')}${amt ? ` ค้างรวม ${amt}` : ''}`;
 }
 const shownGroups = item => item.groups.slice(0, CAP);
 const more = item => {
@@ -179,7 +193,7 @@ export function groupText(item){
       `${item.per > 0 ? `คนละ ${item.per} บาท ` : ''}ส่งสลิปในกลุ่มได้เลย ขอบคุณมาก 🙏`;
   }
   return `🏸 ขอบคุณที่มาตีรอบ ${item.dateDisplay} นะ\nยังไม่พบยอดโอนของ:\n${lines}${more(item)}\n` +
-    `${item.per > 0 ? `ค่าตีคนละ ${item.per} บาท โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏` : 'โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏'}\n(จ่ายสด/ส่งสลิปแล้ว ไม่ต้องทำอะไรเพิ่ม)`;
+    `${item.per > 0 ? `ค่าตีคนละ ${item.per} บาท โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏` : 'โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏'}\n(จ่ายสด/ส่งสลิปแล้ว ไม่ต้องทำอะไรเพิ่ม · ถ้าจ่ายแล้ว ขออภัยนะ แจ้งแอดมินได้เลย 🙏)`;
 }
 
 /** ข้อความส่วนตัวถึงเจ้าของ: รายชื่อเต็มทุกกลุ่ม + ยอดรวม */
@@ -282,17 +296,20 @@ export async function runReminders(env, deps){
   return { checked: sessions.length, due: items.length, sent, dryRun: cfg.dryRun };
 }
 
-function safeEqual(a, b){
-  const x = String(a), y = String(b);
-  let diff = x.length ^ y.length;
-  const n = Math.max(x.length, y.length);
-  for(let i = 0; i < n; i++) diff |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0);
+/** เทียบ SHA-256 ของสองค่า (ยาวคงที่ 32 ไบต์ ไม่รั่วความยาว) แบบเวลาคงที่ */
+async function safeEqual(a, b){
+  const enc = new TextEncoder();
+  const [x, y] = await Promise.all([a, b].map(async v => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(String(v))))));
+  let diff = 0;
+  for(let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
   return diff === 0;
 }
 
+const SECRET_MIN = 32;
+
 export async function handleRemindRequest({ secret, dry }, env, deps){
   if(!env.REMIND_SECRET) return { status: 503, body: { ok: false, error: 'disabled' } };
-  if(!safeEqual(secret || '', env.REMIND_SECRET)) return { status: 401, body: { ok: false, error: 'unauthorized' } };
+  if(String(env.REMIND_SECRET).length < SECRET_MIN || !(await safeEqual(secret || '', env.REMIND_SECRET))) return { status: 401, body: { ok: false, error: 'unauthorized' } };
   try{
     const out = await runReminders(env, { ...deps, dry: !!dry });
     return { status: 200, body: { ok: true, ...out } };

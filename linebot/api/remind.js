@@ -8,7 +8,7 @@ export const config = { maxDuration: 30 };
 
 export default {
   async fetch(request){
-    if(request.method !== 'POST') return new Response('remind ok', { status: 200 });
+    if(request.method !== 'POST') return new Response('not found', { status: 404 });
     const dry = new URL(request.url).searchParams.get('dry') === '1';
     const out = await handleRemindRequest(
       { secret: request.headers.get('x-remind-secret') || '', dry },
