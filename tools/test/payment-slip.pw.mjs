@@ -1334,13 +1334,13 @@ await test('M-P1 new member is created in the same transaction as the link', asy
   const ws = await writes(page);
   eq(ws.map(w => w.op), ['tx.update', 'tx.set']);
   const mid = ws[1].path.split('/')[1];
-  eq([ws[1].path.split('/')[0], ws[1].data.displayName, ws[1].data.aliases, ws[0].data.players[0].memberId], ['members', 'ฟ้าใส', [], mid]);
+  eq([ws[1].path.split('/')[0], ws[1].data.displayName, ws[1].data.aliases, ws[0].data.players[0].memberId], ['member_roster', 'ฟ้าใส', [], mid]);
   await wait(page, () => document.querySelector('.player-card[data-player-id="p_ฟ้าใส"] .pc-payer-info').textContent.includes('🆔 ฟ้าใส'));
   await page.close2();
 });
 
 await test('M-P2/3 exact name = suggestion chip only (no write); an existing link wins over the suggestion', async () => {
-  const page = await openCur(DBL([P('ฟ้าใส'), P('ปลาทู', { memberId: 'M2' })], { members: obj([MEM('M1', 'ใส', ['ฟ้าใส']), MEM('M2', 'ทู'), MEM('M3', 'ปลาทู')]) }));
+  const page = await openCur(DBL([P('ฟ้าใส'), P('ปลาทู', { memberId: 'M2' })], { member_roster: obj([MEM('M1', 'ใส', ['ฟ้าใส']), MEM('M2', 'ทู'), MEM('M3', 'ปลาทู')]) }));
   await wait(page, () => document.querySelector('.player-card[data-player-id="p_ฟ้าใส"] .pc-payer-info').textContent.includes('แนะนำ: ใส'));
   const card = await cardText(page, 'ปลาทู');
   ok(card.includes('🆔 ทู') && !card.includes('แนะนำ'), card);
@@ -1350,19 +1350,19 @@ await test('M-P2/3 exact name = suggestion chip only (no write); an existing lin
   eq(await writes(page), []);
   await page.evaluate(() => { openPayerModal('p_ฟ้าใส'); savePayerModal(); });
   await waitW(page, () => window.__writes.length >= 1); await sleep(300);
-  ok((await writes(page)).every(w => !w.path.startsWith('members')) && !('memberId' in (await writes(page))[0].data.players[0]), 'saving without touching never links');
+  ok((await writes(page)).every(w => !w.path.startsWith('member_roster')) && !('memberId' in (await writes(page))[0].data.players[0]), 'saving without touching never links');
   await page.evaluate(() => { window.__writes.length = 0; openPayerModal('p_ฟ้าใส'); });
   await page.locator('#pm-mchips [data-mid="M1"]').click();
   await page.fill('#pm-name', 'น้องฟ้า');
   await page.evaluate(() => savePayerModal());
   await waitW(page, () => window.__writes.length >= 2);
   const ws = await writes(page);
-  eq([ws[1].op, ws[1].path, ws[1].data.aliases, ws[0].data.players[0].memberId], ['tx.update', 'members/M1', { __arrayUnion: ['น้องฟ้า'] }, 'M1']);
+  eq([ws[1].op, ws[1].path, ws[1].data.aliases, ws[0].data.players[0].memberId], ['tx.update', 'member_roster/M1', { __arrayUnion: ['น้องฟ้า'] }, 'M1']);
   await page.close2();
 });
 
 await test('M-P4 a member already linked in this session cannot be linked twice', async () => {
-  const page = await openCur(DBL([P('ฟ้าใส', { memberId: 'M1' }), P('ปลาทู')], { members: obj([MEM('M1', 'ใส', ['ปลาทู'])]) }));
+  const page = await openCur(DBL([P('ฟ้าใส', { memberId: 'M1' }), P('ปลาทู')], { member_roster: obj([MEM('M1', 'ใส', ['ปลาทู'])]) }));
   await wait(page, () => _members.size === 1);
   await page.evaluate(() => openPayerModal('p_ปลาทู'));
   ok(await page.locator('#pm-mchips [data-mid="M1"]').isDisabled());
@@ -1387,7 +1387,7 @@ await test('M-P5/6 slip: member id hit auto-ticks; a namesake of another member 
 });
 
 await test('M-P7 members/cashiers never read members, ledger or app_settings; cashier writes keep memberId', async () => {
-  const priv = page => page.evaluate(() => window.__reads.filter(r => /^(members|app_settings)|\/ledger/.test(r.path)));
+  const priv = page => page.evaluate(() => window.__reads.filter(r => /^(member_roster|members|app_settings)|\/ledger/.test(r.path)));
   const m = await open(DBL([P('ฟ้าใส', { memberId: 'M1' })]), { role: null });
   await sleep(800); eq(await priv(m), []); await m.close2();
   const c = await openCur(DBL([P('ฟ้าใส', { memberId: 'M1' })]), { role: 'cashier' });
@@ -1646,7 +1646,7 @@ await test('F-QA6b a failed completeSession leaves the round open on this device
 });
 
 await test('F-U4 "new member" with an exact-name match asks first', async () => {
-  const page = await openCur(DBL([P('ปลาทู')], { members: obj([['M1', { displayName: 'ปลาทู', aliases: [], createdAt: ts(NOW), updatedAt: ts(NOW) }]]) }));
+  const page = await openCur(DBL([P('ปลาทู')], { member_roster: obj([['M1', { displayName: 'ปลาทู', aliases: [], createdAt: ts(NOW), updatedAt: ts(NOW) }]]) }));
   await wait(page, () => _members.size === 1);
   await page.evaluate(() => openPayerModal('p_ปลาทู'));
   answer(page, false);

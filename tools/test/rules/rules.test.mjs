@@ -211,15 +211,15 @@ test('L13b the rules read limit is real: 20 reverses in one batch are rejected',
 /* ── สมาชิกประจำ / วิธีคิดเงิน ── */
 test('M1/M2 members: admin only, validated, never deleted; the open session with the new fields stays public', async () => {
   const m = { displayName: 'เอ', aliases: [], createdAt: new Date(), updatedAt: new Date() };
-  await assertSucceeds(setDoc(doc(A(), 'members/M1'), m));
-  await assertSucceeds(updateDoc(doc(A(), 'members/M1'), { aliases: ['บี'], updatedAt: new Date() }));
-  await assertSucceeds(getDocs(collection(A(), 'members')));
+  await assertSucceeds(setDoc(doc(A(), 'member_roster/M1'), m));
+  await assertSucceeds(updateDoc(doc(A(), 'member_roster/M1'), { aliases: ['บี'], updatedAt: new Date() }));
+  await assertSucceeds(getDocs(collection(A(), 'member_roster')));
   for(const x of [{ displayName: '' }, { displayName: 'x'.repeat(31) }, { aliases: 'x' }, { role: 'admin' }, { note: 'x'.repeat(201) }])
-    await assertFails(setDoc(doc(A(), 'members/M2'), { ...m, ...x }));
-  await assertFails(deleteDoc(doc(A(), 'members/M1')));
+    await assertFails(setDoc(doc(A(), 'member_roster/M2'), { ...m, ...x }));
+  await assertFails(deleteDoc(doc(A(), 'member_roster/M1')));
   for(const db of [C(), env.unauthenticatedContext().firestore()]){
-    await assertFails(getDoc(doc(db, 'members/M1')));
-    await assertFails(setDoc(doc(db, 'members/M3'), m));
+    await assertFails(getDoc(doc(db, 'member_roster/M1')));
+    await assertFails(setDoc(doc(db, 'member_roster/M3'), m));
   }
   await seedDocs({ 'payment_sessions/OPEN': { ...base, billing: { mode: 'buffet', price: 180, hours: 3 }, players: [{ ...players[0], memberId: 'M1', payK: 1, payAmt: 180 }] } });
   await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), 'payment_sessions/OPEN')));

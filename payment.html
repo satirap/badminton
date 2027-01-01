@@ -1831,7 +1831,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.0 · build 2027-01-01 14:38 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.0 · build 2027-01-01 15:04 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2511,7 +2511,7 @@ function thaiDateShort(isoStr){
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
 const APP_VERSION = '5.7.0';
-const APP_BUILD = '2027-01-01 14:38';
+const APP_BUILD = '2027-01-01 15:04';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -3755,7 +3755,7 @@ let _pmMember = '', _pmMemberTouched = false;
 const memberKeys = m => new Set([m.displayName, ...(m.aliases || [])].map(slipNorm).filter(Boolean));
 function membersSubscribe(){
   if(_membersUnsub) return;
-  _membersUnsub = db.collection('members').onSnapshot(snap => {
+  _membersUnsub = db.collection('member_roster').onSnapshot(snap => {
     const all = new Map(), byKey = new Map();
     snap.forEach(doc => {
       all.set(doc.id, doc.data());
@@ -3805,7 +3805,7 @@ function onMemberChipClick(ev){
 /** การเขียนเอกสารสมาชิกที่ต้องไปพร้อมการผูก · mid = '' หรือไม่มีอะไรต้องเขียน → op null */
 function memberWrite(name){
   if(!_pmMemberTouched || !_pmMember) return { mid: _pmMember, op: null };
-  const col = db.collection('members');
+  const col = db.collection('member_roster');
   if(_pmMember === '__new'){
     const ref = col.doc();
     return { mid: ref.id, op: ['set', ref, { displayName: name, aliases: [], createdAt: new Date(), updatedAt: new Date() }] };
