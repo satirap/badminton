@@ -539,7 +539,7 @@ await test('18 (F10) clearing the price box while the bill is locked keeps UI an
   await wait(page, () => window.__writes.some(w => w.op === 'set' && w.path === 'payment_sessions/CUR'));
   const st = await page.evaluate(() => ({ lock: !!session.billFinalAt, manual: session.priceOverrideManual, input: document.getElementById('price-override').value,
     btn: document.getElementById('bill-lock-btn').textContent }));
-  eq(st, { lock: true, manual: true, input: '150', btn: '🔓 ปลดล็อกราคา' });
+  eq(st, { lock: true, manual: true, input: '150', btn: 'ล็อกราคาแล้ว · ปลดล็อก' });
   const w = (await writes(page)).filter(x => x.path === 'payment_sessions/CUR').pop().data;
   eq([w.perPerson, w.priceOverride, w.priceOverrideManual, !!w.billFinalAt], [150, 150, true, true]);
   await page.evaluate(() => { document.getElementById('new-member-name').value = 'สมาชิกใหม่'; addNewMember(); });
@@ -735,7 +735,7 @@ await test('56-P12 OWNER RULE: non-admin sees no "จ่ายโดย", no "�
   for(const bad of ['จ่ายโดย', 'โอนรวมกับ', 'pc-payer', 'openPayerModal']) ok(!html.includes(bad), 'leak: ' + bad);
   ok(!/รวม \d+ คน/.test(await page.evaluate(() => document.getElementById('player-table').innerText)), 'no group total');
   ok(!(await page.evaluate(() => document.getElementById('player-table').innerHTML)).includes('👤'), 'no 👤 button on cards');
-  await page.evaluate(() => { _role = 'admin'; applyAdminMode(); });
+  await page.evaluate(() => { _role = 'admin'; applyAdminMode(); setPayFilter('all'); });
   const t = await page.locator('#player-table').innerText();
   ok(t.includes('จ่ายโดย ชมพู่') && t.includes('รวม 2 คน'), 'admin sees it');
   await page.evaluate(() => { _role = ''; applyAdminMode(); });
@@ -762,6 +762,7 @@ await test('S2 hostile player id / doc id never becomes markup or script (cards,
   const card = page.locator('.player-card').nth(0);
   await card.locator('.pay-btn-big.cash').click();
   eq(await page.evaluate(() => session.players[0].cash), true, 'togglePay got the full id');
+  await page.evaluate(() => setPayFilter('all'));
   await card.locator('.pc-main').click();
   await page.locator('#row-body .pc-payer-btn').click();
   eq(await page.evaluate(() => _pmPid), XID, 'openPayerModal got the full id');
@@ -1775,7 +1776,7 @@ await test('C1 admin: start -> ปิดรอบ (confirms who still owes) -> r
   eq([c.collect, !!c.collectOnAt, c.collectBy, c.collectByLabel, c.status], ['on', true, undefined, undefined, 'open']);
   eq(c.updatedAt, before.updatedAt, 'updatedAt untouched');
   let t = await barText(page);
-  ok(t.includes('กำลังเก็บเงิน') && t.includes('ปิดรอบ') && t.includes('บอทหยุดรับสลิป'), t);
+  ok(t.includes('กำลังเก็บเงิน') && t.includes('ปิดรอบ') && t.includes('กดแล้วบอทจะหยุดรับสลิป'), t);
   await btnOk('done'); await shot(page, 'c1-collecting');
   eq((await page.locator('#btn-complete').innerText()).trim(), '🏁 เล่นเสร็จ · คิดกองกลาง');
   ok(await page.locator('#collect-bar, #btn-complete').evaluateAll(es => es.every(e => !e.classList.contains('warn') && !e.classList.contains('secondary'))));
@@ -2144,7 +2145,7 @@ const visibleRows = page => page.locator('#player-table .player-card:visible .pc
 const chip = (page, f) => page.locator(`#pay-filter button[data-f="${f}"]`);
 const inView = (page, sel) => page.locator(sel).evaluate(e => e.getBoundingClientRect().bottom <= window.innerHeight);
 
-await test('UX-3 ค้าง is the default, 3 chips with counts; person 8 visible with no scroll; a just-ticked row stays for undo', async () => {
+await test('UX-3 ค้าง is the default, 3 chips with counts; person 8 visible with no scroll; a ticked row leaves at once, with เลิกทำ', async () => {
   const players = PEOPLE.map((n, i) => P(n, [1, 5, 7].includes(i) ? {} : { transfer: true }));
   const page = await openCur(DB58([CUR58({ collect: 'on' }, players)]), { phone: true });
   await payTab(page); await sleep(600);
@@ -2154,9 +2155,14 @@ await test('UX-3 ค้าง is the default, 3 chips with counts; person 8 visi
   ok(await page.locator('#pay-search-btn').isHidden(), 'no search for 8 people');
   await shot(page, 'ux3-unpaid-first');
   await page.locator('.player-card[data-player-id="p_ทุเรียน"] .pay-btn-big.cash').click();
-  eq(await visibleRows(page), ['ปลาทู', 'ลำไย', 'ทุเรียน'], 'stays so a wrong tap can be undone');
+  eq(await visibleRows(page), ['ปลาทู', 'ลำไย'], 'a ticked row leaves ค้าง at once');
   eq(await chip(page, 'unpaid').innerText(), 'ค้าง 2');
-  await chip(page, 'unpaid').click();
+  eq(await page.locator('#pay-undo-text').innerText(), '✓ ทุเรียน จ่ายสดแล้ว');
+  ok((await page.locator('#pay-undo button').boundingBox()).height >= 44);
+  await shot(page, 'fix-ticked-undo');
+  await page.click('#pay-undo button');
+  eq([await visibleRows(page), await chip(page, 'unpaid').innerText(), await page.locator('#pay-undo').isVisible()], [['ปลาทู', 'ลำไย', 'ทุเรียน'], 'ค้าง 3', false]);
+  await page.locator('.player-card[data-player-id="p_ทุเรียน"] .pay-btn-big.cash').click();
   eq(await visibleRows(page), ['ปลาทู', 'ลำไย']);
   await chip(page, 'paid').click();
   eq((await visibleRows(page)).length, 6);
@@ -2249,8 +2255,8 @@ const HEX = c => 'line:U' + c.repeat(32);
 const SUP = HEX('a'), NEW = HEX('e'), CSH = HEX('d');
 const PIC = 'https://profile.line-scdn.net/test-pic';
 const CODE = 'INVITECODE0000000001';
-const inv = (over = {}) => ({ role: 'cashier', status: 'open', createdBy: SUP, createdAt: ts(Date.now() - 60e3), expiresAt: ts(Date.now() + 23 * 3600e3), ...over });
-const claimed = (over = {}) => inv({ status: 'claimed', claimedBy: NEW, claimedAt: ts(Date.now() - 120e3), claimName: 'ส้มโอ 🍊', claimPic: PIC, ...over });
+const inv = (over = {}) => ({ role: 'cashier', status: 'open', createdAt: ts(Date.now() - 60e3), expiresAt: ts(Date.now() + 23 * 3600e3), ...over });
+const claimed = (over = {}) => inv({ status: 'claimed', claimedBy: NEW, claimedAt: ts(Date.now() - 120e3), claimName: 'ส้มโอ 🍊', claimPic: PIC, claimCode: '4821', ...over });
 const STAFF = { [SUP]: { role: 'admin', super: true, label: 'ต้นกล้า' }, [CSH]: { role: 'cashier', label: 'ปลาทู' } };
 const teamDB = (invites, staff = {}) => DB58([CUR58()], { staff_invites: invites, app_admins: { ...STAFF, ...staff } });
 const openTeam = async (invites, staff) => {
@@ -2271,7 +2277,10 @@ await test('UX-9 ทีมงาน: list, red dot, approve card (picture, name,
   eq(await page.locator(`#team-body [data-invite="${CODE}"] img`).getAttribute('src'), PIC);
   eq(await page.locator(`#team-body .team-row[data-uid="${SUP}"] button`).count(), 0, 'a super cannot be revoked here');
   eq(await page.locator('#team-body .t-btn.primary').count(), 1, 'one primary');
+  eq(await page.locator('#team-body .claim-code').innerText(), '4821');
+  ok(await page.locator('#team-body button[data-t="approve"]').isDisabled(), 'cannot approve before the code is confirmed');
   await shot(page, 'ux9-team-pending');
+  await page.check('#team-body .code-ok input');
   await page.locator(`[data-invite="${CODE}"] button[data-t="approve"]`).click();
   await wait(page, () => window.__writes.some(w => w.path.startsWith('role_log/')));
   const ws = await inviteWrites(page);
@@ -2279,7 +2288,8 @@ await test('UX-9 ทีมงาน: list, red dot, approve card (picture, name,
   const a = ws.find(w => w.path === 'app_admins/' + NEW).data, log = ws.find(w => w.path.startsWith('role_log/'));
   eq([a.role, a.label, a.grantedBy, a.prevRole, a.inviteId, a.logId], ['cashier', 'ส้มโอ 🍊', SUP, '', CODE, log.path.split('/')[1]]);
   eq([log.data.target, log.data.role, log.data.by, log.data.targetName, log.data.inviteId], [NEW, 'cashier', SUP, 'ส้มโอ 🍊', CODE]);
-  eq(ws.find(w => w.path.startsWith('staff_invites/')).data.status, 'approved');
+  const iw = ws.find(w => w.path.startsWith('staff_invites/')).data;
+  eq([iw.status, iw.approvedCode, Object.keys(iw).sort()], ['approved', '4821', ['approvedAt', 'approvedCode', 'status']]);
   ok(!JSON.stringify(ws).includes('"super"'), 'web never writes super');
   await wait(page, () => document.getElementById('menu-dot').hidden);
   await page.close2();
@@ -2303,7 +2313,7 @@ await test('UX-9 revoke / ไม่ใช่คนนี้ / ยกเลิก
     await page.click(b); await page.click(b);
     await wait(page, () => window.__writes.length === 1);
     ws = await inviteWrites(page);
-    eq([ws[0].op, ws[0].path, ws[0].data.status, ws[0].data.cancelledBy], ['update', 'staff_invites/' + id, 'cancelled', SUP]);
+    eq([ws[0].op, ws[0].path, ws[0].data.status, Object.keys(ws[0].data).sort()], ['update', 'staff_invites/' + id, 'cancelled', ['cancelledAt', 'status']]);
   }
   eq(page.dialogs, []);
   await page.close2();
@@ -2320,7 +2330,7 @@ await test('UX-9 create an invite: role defaults to คนเก็บเงิ�
   await page.waitForSelector('#invite-new-body .invite-link');
   const link = await page.locator('#invite-new-body .invite-link').innerText();
   const w = (await inviteWrites(page))[0];
-  eq([w.op, w.data.role, w.data.status, w.data.createdBy, Object.keys(w.data).sort()], ['set', 'cashier', 'open', SUP, ['createdAt', 'createdBy', 'expiresAt', 'role', 'status']]);
+  eq([w.op, w.data.role, w.data.status, Object.keys(w.data).sort()], ['set', 'cashier', 'open', ['createdAt', 'expiresAt', 'role', 'status']]);
   ok(link.endsWith('/payment.html?invite=' + w.path.split('/')[1]) && w.path.split('/')[1].length >= 20, link);
   const ms = await page.evaluate(id => window.__fakeDb.get('staff_invites', id).expiresAt.__ts - Date.now(), w.path.split('/')[1]);
   ok(ms > 23.9 * 3600e3 && ms <= 24 * 3600e3, '24h: ' + ms);
@@ -2331,6 +2341,7 @@ await test('UX-9 create an invite: role defaults to คนเก็บเงิ�
 await test('UX-9 an admin who claimed a cashier invite is flagged; approving keeps their label', async () => {
   const page = await openTeam({ [CODE]: claimed() }, { [NEW]: { role: 'admin', label: 'ชื่อเดิม' } });
   ok((await page.locator(`[data-invite="${CODE}"]`).innerText()).includes('ตอนนี้เป็น แอดมิน อยู่แล้ว'));
+  await page.check(`[data-invite="${CODE}"] .code-ok input`);
   await page.locator(`[data-invite="${CODE}"] button[data-t="approve"]`).click();
   await wait(page, () => window.__writes.some(w => w.path.startsWith('role_log/')));
   const a = (await inviteWrites(page)).find(w => w.path === 'app_admins/' + NEW);
@@ -2351,9 +2362,16 @@ await test('UX-9 invitee: open link -> one primary button -> LINE login -> reque
   eq(await page.evaluate(() => location.search), '', 'code removed from the address bar');
   await shot(page, 'ux9-invitee-login');
   await page.click('#invite-body button[data-inv="login"]');
+  await invState(page, 'ready');
+  await sleep(700);
+  eq(await inviteWrites(page), [], 'logging in alone does not claim');
+  ok((await page.locator('#invite-body').innerText()).includes('คนเก็บเงิน'));
+  await page.click('#invite-body button[data-inv="send"]');
   await invState(page, 'waiting');
   ok((await page.locator('#invite-body').innerText()).includes('รอเจ้าของก๊วนอนุมัติ'));
   const ws = await inviteWrites(page);
+  ok(/^\d{4}$/.test(ws[0].data.claimCode), ws[0].data.claimCode);
+  eq(await page.locator('#invite-code').innerText(), ws[0].data.claimCode);
   eq([ws.length, ws[0].op, ws[0].path, ws[0].data.status, ws[0].data.claimedBy, ws[0].data.claimName, ws[0].data.claimPic], [1, 'update', 'staff_invites/' + CODE, 'claimed', NEW, 'ส้มโอ 🍊', PIC]);
   ok(!await bodyHas(page, 'admin-mode') && !await bodyHas(page, 'cashier-mode'), 'no rights from the link alone');
   ok(await page.locator('#auth-modal').isHidden(), 'no "no rights" sheet on top');
@@ -2372,6 +2390,7 @@ await test('UX-9 invitee not yet logged in to LINE: the redirect keeps the invit
   const page = await openInvite({ [CODE]: inv() }, { liffOn: false });
   await invState(page, 'login');
   await page.click('#invite-body button[data-inv="login"]');
+  await page.click('#invite-body button[data-inv="send"]');
   await invState(page, 'waiting');
   ok((await page.evaluate(() => sessionStorage.getItem('fake_liff_login'))).endsWith('?lineLogin=1&invite=' + CODE));
   eq(await page.evaluate(() => location.search), '');
@@ -2405,6 +2424,160 @@ await test('UX-9 header shows the LINE picture once logged in; CSP allows only t
   await page.close2();
   const src = fs.readFileSync(path.join(repo, 'payment.html'), 'utf8');
   eq(src.match(/Content-Security-Policy" content="([^"]+)"/)[1].match(/img-src[^;]*/)[0], "img-src 'self' data: blob: https://profile.line-scdn.net");
+});
+
+/* ════════ 5.9.0 fix round (QA 5.9) ════════ */
+await test('FIX R1 admin lands on รับเงิน when the round has players; a new round stays on รายชื่อ; ทับของเดิม is grey and asks', async () => {
+  const page = await openCur(DB58([CUR58({ collect: 'on' })]), { phone: true });
+  ok(await page.locator('#section-payment').isVisible() && await page.locator('#section-members').isHidden(), 'lands on payment');
+  await shot(page, 'fix-home-collect');
+  await page.click('#sub-tab-members');
+  const look = () => page.locator('#paste-btn').evaluate(e => [getComputedStyle(e).backgroundImage, getComputedStyle(e).backgroundColor, e.textContent.trim()]);
+  eq(await look(), ['none', 'rgba(0, 0, 0, 0)', '📥 เพิ่มผู้เล่น (ทับของเดิม)']);
+  const before = await cloudOf(page, 'CUR');
+  await page.fill('#paste-input', '1. มังคุด\n2. ลำไย');
+  answer(page, false); await page.click('#paste-btn'); await sleep(900);
+  ok(page.dialogs.at(-1).includes('จะแทนที่'), page.dialogs.at(-1));
+  eq((await cloudOf(page, 'CUR')).players, before.players);
+  await page.evaluate(() => applyAdminMode());
+  ok(await page.locator('#section-members').isVisible(), 'never yanked away again');
+  await page.close2();
+  const empty = await open(DB58([]), { phone: true });
+  await sleep(600);
+  ok(await empty.locator('#section-members').isVisible());
+  ok((await empty.locator('#paste-btn').innerText()).trim() === '📥 เพิ่มผู้เล่น');
+  await empty.close2();
+});
+
+const inlineDB = (over = {}, players = [P('ส้มโอ'), P('มะปราง')]) => DB58([CUR58({ collect: 'on' }, players)], {
+  slip_payments: obj([slip('F1', { senderName: 'นาย สมมุติ ใจดี', lineName: 'ส้มโอ', ...over })]), slip_aliases: {} });
+await test('FIX R3 one tap "ยืนยัน <name>" on the payment screen ticks and learns; flagged or mismatched slips get no one-tap', async () => {
+  const page = await openCur(inlineDB(), { phone: true });
+  const btn = page.locator('#slip-inline button[data-in="ok"]');
+  await btn.waitFor();
+  eq(await btn.innerText(), '✅ ยืนยัน ส้มโอ');
+  ok((await page.locator('#slip-inline').innerText()).includes('เดาจากชื่อ LINE'));
+  ok((await btn.boundingBox()).height >= 44 && await inView(page, '#slip-inline button[data-in="ok"]'), 'on the first screen');
+  ok(await page.locator('#slip-banner').isHidden(), 'no duplicate banner when every slip is inline');
+  await shot(page, 'fix-inline-confirm');
+  await page.click('#slip-inline button[data-in="more"]');
+  ok(await page.locator('#slip-modal').isVisible());
+  await page.evaluate(() => closeSlipModal());
+  await btn.click();
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/F1'));
+  await wait(page, () => window.__fakeDb.get('payment_sessions', 'CUR').players[0].transfer === true);
+  await wait(page, () => window.__writes.some(w => w.path.startsWith('slip_aliases/')));
+  eq(page.dialogs, []);
+  await wait(page, () => !document.querySelector('#slip-inline .slip-card'));
+  await page.close2();
+  for(const over of [{ amount: 240 }, { providerDup: true }, { verified: false }, { receiverOk: false }]){
+    const p2 = await openCur(inlineDB(over), { phone: true });
+    await wait(p2, () => _slips.length === 1 && _slipSessionsLoaded && _slipAliasesLoaded); await sleep(300);
+    eq(await p2.locator('#slip-inline button').count(), 0, JSON.stringify(over));
+    await p2.close2();
+  }
+});
+
+await test('FIX R3 tapping the only pre-selected name keeps it selected (never a silent "ยืนยัน (0 คน)")', async () => {
+  const page = await openCur(inlineDB(), { phone: true });
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded);
+  await page.evaluate(() => openSlipModal());
+  const on = page.locator('#slip-modal-body .slip-chip.on');
+  await on.click();
+  eq([await on.count(), (await page.locator('#slip-modal-body button[data-act=apply]').innerText()).trim()], [1, '✅ ยืนยัน (1 คน)']);
+  ok((await toastText(page)).includes('เลือกชื่อนี้อยู่แล้ว'));
+  await page.locator('#slip-modal-body .slip-chip', { hasText: 'มะปราง' }).click();
+  await page.locator('#slip-modal-body .slip-chip', { hasText: 'ส้มโอ' }).click();
+  eq(await on.allInnerTexts(), ['มะปราง']);
+  await page.close2();
+});
+
+const priceCur = (over = {}) => CUR58({ collect: 'on', courts: [{ name: '2', hours: 3 }], courtRate: 220, shuttlePrice: 75, shuttleCount: 4, priceOverride: 0, priceOverrideManual: false, ...over },
+  ['ฟ้าใส', 'ปลาทู', 'ส้มโอ', 'มะปราง', 'ขนุน', 'ลำไย', 'มังคุด', 'ทุเรียน'].map(n => P(n)));
+const stubShare = (page, mode) => page.evaluate(mode => {
+  window.__shared = [];
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: mode === 'web' ? () => true : undefined });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: async d => { window.__shared.push(d.files.map(f => [f.name, f.type, f.size > 1000])); } });
+  if(mode === 'liff'){ liff.isLoggedIn = () => true; liff.isApiAvailable = () => true; liff.shareTargetPicker = async m => { window.__shared.push(m); return { status: 'success' }; }; }
+}, mode);
+await test('FIX R4 one "ส่งราคาเข้า LINE": locks the price, builds the image, opens the share (no dialog); LINE picker gets text + QR', async () => {
+  for(const mode of ['web', 'liff']){
+    const page = await openCur(DB58([priceCur()]), { phone: true });
+    await page.click('#sub-tab-price');
+    ok(await page.locator('#bill-lock-btn').isHidden(), 'no separate lock button');
+    ok(await inView(page, '#send-price-btn'), 'no scrolling');
+    const t = await page.locator('.send-card').innerText();
+    ok(t.includes('คนละ 120 บาท · 8 คน') && t.includes('คอร์ท 2') && t.includes('ลูก 4'), t);
+    await stubShare(page, mode);
+    await shot(page, 'fix-send-price-' + mode);
+    await page.click('#send-price-btn');
+    await wait(page, () => window.__shared.length === 1);
+    await wait(page, () => !!window.__fakeDb.get('payment_sessions', 'CUR').billFinalAt);
+    const sent = await page.evaluate(() => window.__shared[0]);
+    if(mode === 'web') eq([sent[0][0].endsWith('.jpg'), sent[0][1], sent[0][2]], [true, 'image/jpeg', true]);
+    else { eq(sent.map(m => m.type), ['text', 'image']); ok(sent[0].text.includes('คนละ 120 บาท') && sent[1].originalContentUrl.endsWith('/qr-payment.png'), sent[0].text); }
+    await page.evaluate(() => closeCostImage());
+    eq(await page.locator('#bill-lock-btn').innerText(), 'ล็อกราคาแล้ว · ปลดล็อก');
+    eq(page.dialogs, []);
+    if(mode === 'web') await shot(page, 'fix-send-price-locked');
+    await page.close2();
+  }
+  const short = await openCur(DB58([priceCur({ priceOverride: 100, priceOverrideManual: true })]), { phone: true });
+  await short.click('#sub-tab-price');
+  ok((await short.locator('#send-warn').innerText()).includes('น้อยกว่าค่าใช้จ่าย'), 'inline warning instead of confirm');
+  await short.close2();
+});
+
+await test('FIX R4 a new round takes courts, hours and rate from the last round (cloud on a new device)', async () => {
+  const done = sess('OLD', 7, 'complete', [P('ฟ้าใส')], { courts: [{ name: '6', hours: 3 }], courtRate: 180 });
+  const page = await open(DB58([done]), { phone: true });
+  await wait(page, () => session.courts.length === 1 && session.courts[0].name === '6');
+  eq(await page.evaluate(() => [session.courts, session.courtRate, newSession().courts[0].hours]), [[{ name: '6', hours: 3 }], 180, 3]);
+  eq(await writes(page), []);
+  await page.close2();
+});
+
+await test('FIX R5 after ปิดรอบ the 🏁 button is in the same card, on screen, and works', async () => {
+  const page = await openCur(DB58([CUR58({ collect: 'on' }, [P('ฟ้าใส', { cash: true }), P('ปลาทู', { transfer: true })])]), { phone: true });
+  await press(page, 'done'); await waitCollect(page, 'CUR', 'done');
+  const top = page.locator('#btn-complete-top');
+  eq((await top.innerText()).trim(), '🏁 เล่นเสร็จ · คิดกองกลาง');
+  ok(await inView(page, '#btn-complete-top') && await page.locator('#btn-complete').isHidden(), 'one 🏁, no scroll');
+  await shot(page, 'fix-closed-finish');
+  await top.click();
+  await wait(page, () => window.__fakeDb.get('payment_sessions', 'CUR').status === 'complete');
+  await page.close2();
+});
+
+await test('FIX M1 the code check is per claim; ✅ stays disabled until ticked', async () => {
+  const page = await openTeam({ [CODE]: claimed() });
+  await page.evaluate(() => onTeamClick({ target: document.querySelector('#team-body button[data-t="approve"]') }));
+  await sleep(300);
+  eq(await inviteWrites(page), []);
+  await page.check('#team-body .code-ok input');
+  await page.evaluate(([id, t]) => db.collection('staff_invites').doc(id).update({ claimCode: '9999' }), [CODE]);
+  await wait(page, () => document.querySelector('#team-body .claim-code').textContent === '9999');
+  ok(await page.locator('#team-body button[data-t="approve"]').isDisabled(), 'a different code needs a new tick');
+  await page.close2();
+});
+
+await test('FIX L1/L8 opening a link writes nothing without a tap; empty LINE name and already-staff are refused', async () => {
+  const a = await openInvite({ [CODE]: inv() }, { user: { uid: NEW } });
+  await invState(a, 'ready'); await sleep(700);
+  eq(await inviteWrites(a), []);
+  await shot(a, 'fix-invitee-ready');
+  await a.click('#invite-body button[data-inv="send"]');
+  await invState(a, 'waiting');
+  await shot(a, 'fix-invitee-code');
+  await a.close2();
+  const b = await openInvite({ [CODE]: inv() }, { user: { uid: NEW }, claims: { lname: '  ', lpic: PIC } });
+  await invState(b, 'noname');
+  eq(await inviteWrites(b), []);
+  await b.close2();
+  const c = await open(teamDB({ [CODE]: inv() }, { [NEW]: { role: 'admin', label: 'x' } }), { phone: true, role: null, user: { uid: NEW }, liffOn: true, query: '?invite=' + CODE, claims: { [NEW]: { lname: 'ส้มโอ' } } });
+  await invState(c, 'own');
+  eq(await inviteWrites(c), []);
+  await c.close2();
 });
 
 await test('L-END no ledger entry was ever updated or deleted in any test', async () => {

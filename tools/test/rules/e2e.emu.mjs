@@ -427,17 +427,26 @@ await check('E12 invite end to end (real SDK + real /api/auth claims + real rule
   const N = await open(INVITEE, null);
   await N.goto(origin + '/payment.html?invite=' + code);
   await N.click('#invite-body button[data-inv="login"]');
+  await N.waitForSelector('#invite-body[data-state="ready"]', { timeout: 15000 });
+  assert.equal(dec(await readDoc('staff_invites/' + code)).status, 'open', 'no claim without a tap');
+  await N.click('#invite-body button[data-inv="send"]');
   await N.waitForSelector('#invite-body[data-state="waiting"]', { timeout: 15000 });
+  const shown = await N.locator('#invite-code').innerText();
   let inv = dec(await readDoc('staff_invites/' + code));
   assert.deepEqual([inv.status, inv.claimedBy, inv.claimName, inv.claimPic], ['claimed', 'line:' + INVITEE, 'ส้มโอ 🍊', 'https://profile.line-scdn.net/test-pic']);
   assert.equal(await N.evaluate(() => _role), '', 'an invite alone grants nothing');
 
+  assert.equal(inv.claimCode, shown);
+  assert.equal(inv.createdBy, undefined);
+  await S.waitForSelector(`#team-body [data-invite="${code}"] .claim-code`);
+  assert.equal(await S.locator(`#team-body [data-invite="${code}"] .claim-code`).innerText(), shown);
+  await S.check(`#team-body [data-invite="${code}"] .code-ok input`);
   await S.click(`#team-body [data-invite="${code}"] button[data-t="approve"]`);
   await N.waitForSelector('#invite-body[data-state="done"]', { timeout: 15000 });
   await N.waitForFunction(() => _cashierMode);
   inv = dec(await readDoc('staff_invites/' + code));
   const staff = dec(await readDoc('app_admins/line:' + INVITEE));
-  assert.deepEqual([inv.status, inv.approvedBy, staff.role, staff.label, staff.grantedBy, staff.inviteId], ['approved', 'line:Usup', 'cashier', 'ส้มโอ 🍊', 'line:Usup', code]);
+  assert.deepEqual([inv.status, inv.approvedCode, staff.role, staff.label, staff.grantedBy, staff.inviteId], ['approved', shown, 'cashier', 'ส้มโอ 🍊', 'line:Usup', code]);
   const log = dec(await readDoc('role_log/' + staff.logId));
   assert.deepEqual([log.by, log.target, log.role, log.prevRole], ['line:Usup', 'line:' + INVITEE, 'cashier', '']);
 

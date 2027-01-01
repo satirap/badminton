@@ -36,6 +36,13 @@ test('valid ID token -> only {token}, a correctly signed Firebase custom token f
   assert.ok(crypto.verify('sha256', Buffer.from(`${h}.${c}`), SA.publicKey, Buffer.from(sig, 'base64url')), 'signature');
 });
 
+test('LINE display name: bidi / control / zero-width characters are stripped; blank stays empty', async () => {
+  const lname = async name => { const res = await call({}, line({ ...CLAIMS, name })); return part((await res.json()).token.split('.')[1]).claims.lname; };
+  assert.equal(await lname('  ส้ม\u202Eโอ\u200B\u2066\n '), 'ส้มโอ');
+  for(const blank of ['', '   ', '\u200B\u200E\u202E', '\u00A0\u3000', '\u200D', undefined]) assert.equal(await lname(blank), '');
+  assert.equal(await lname('👨\u200D👩 บ้าน'), '👨\u200D👩 บ้าน');
+});
+
 test('a body over 8 KB is refused before parsing; LINE is never called', async () => {
   const f = line(CLAIMS);
   for(const body of [{ idToken: 'x', pad: 'y'.repeat(9000) }, 'z'.repeat(20000)]) assert.equal((await call({ body }, f)).status, 413);
@@ -100,9 +107,9 @@ test('AUTH-T1 lname/lpic come from the verified ID token, never from the request
   assert.deepEqual(await claimsOf({ name: 5, picture: { a: 1 } }), { lname: '', lpic: '' });
 });
 
-test('AUTH-T1 lname is cut to 60 characters without breaking emoji', async () => {
+test('AUTH-T1 lname is cut to 60 UTF-16 units (what the rules count) without breaking emoji', async () => {
   const { lname } = await claimsOf({ name: '🏸'.repeat(70) });
-  assert.equal(lname, '🏸'.repeat(60));
+  assert.equal(lname, '🏸'.repeat(30));
 });
 
 test('AUTH-T1 a picture from any other host (or not https, or too long) is dropped', async () => {

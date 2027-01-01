@@ -1574,6 +1574,24 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 }
 .slip-chip.on{border-color:var(--blue);background:var(--accent-light);color:var(--blue)}
 .slip-chip:disabled{opacity:.5;cursor:default}
+.slip-chip.on::before{content:'✓ '}
+#slip-inline .slip-card{border:1.5px solid #f59e0b;margin-bottom:10px}
+#slip-inline .slip-actions{margin-top:10px}
+#slip-inline .slip-actions button.primary{min-height:52px;font-size:16px}
+#paste-btn.secondary{background:transparent;border:1.5px solid var(--border);color:var(--mute-aa);box-shadow:none}
+.send-card{border:1.5px solid var(--border);border-radius:14px;padding:12px;margin-bottom:16px;text-align:center}
+.send-per{font-size:18px;font-weight:800;color:var(--ink)}
+.send-detail{font-size:13px;color:var(--mute-aa);margin-top:2px}
+.send-card .big-image-btn{margin-top:10px}
+.send-card .bill-lock-btn{width:100%}
+body #bill-lock-btn[hidden],#send-warn[hidden]{display:none !important}
+.pay-undo{position:fixed;left:12px;right:12px;bottom:76px;z-index:60;max-width:460px;margin:0 auto;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-radius:12px;background:#1f2937;color:#fff;font-size:14px;font-weight:700}
+.pay-undo[hidden]{display:none}
+.pay-undo span{flex:1;min-width:0}
+.pay-undo button{min-height:44px;padding:0 14px;border-radius:10px;border:1.5px solid #fff;background:transparent;color:#fff;font:inherit;cursor:pointer}
+.claim-code{font-family:'IBM Plex Mono',monospace;font-size:40px;font-weight:800;letter-spacing:.2em;text-align:center;color:var(--ink);margin:8px 0}
+.code-ok{display:flex;gap:10px;align-items:center;min-height:48px;font-size:15px;font-weight:700;cursor:pointer}
+.code-ok input{width:24px;height:24px;flex:none}
 .slip-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
 .slip-actions button{font:inherit;font-size:14px;font-weight:700;padding:10px 12px;min-height:44px;border-radius:12px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--mute-aa)}
 .slip-actions button.primary{flex:1;border-color:var(--blue);background:var(--blue);color:#fff}
@@ -1703,13 +1721,13 @@ body .bill-lock-btn.buffet-off{display:none !important}
 
     <!-- ── Sub-tabs (3): รายชื่อ | คำนวณราคา | รับเงิน ── -->
     <div class="sub-tabs three">
-      <button class="sub-tab active" id="sub-tab-members" onclick="switchSection('members')">
+      <button class="sub-tab active" id="sub-tab-members" onclick="_landed=true;switchSection('members')">
         🧑 รายชื่อ <span class="badge" id="sel-count">0</span>
       </button>
-      <button class="sub-tab" id="sub-tab-price" onclick="switchSection('price')">
+      <button class="sub-tab" id="sub-tab-price" onclick="_landed=true;switchSection('price')">
         💰 คำนวณราคา
       </button>
-      <button class="sub-tab" id="sub-tab-payment" onclick="switchSection('payment')">
+      <button class="sub-tab" id="sub-tab-payment" onclick="_landed=true;switchSection('payment')">
         📥 รับเงิน
       </button>
     </div>
@@ -1726,7 +1744,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
       <div class="paste-card">
         <div class="paste-label">📋 นำเข้ารายชื่อจาก Line</div>
         <textarea id="paste-input" rows="6" placeholder="วางข้อความจาก LINE ที่นี่...&#10;เช่น&#10;1. กิ๊ฟ&#10;2. กฤต&#10;3. โบว์&#10;..." autocomplete="off"></textarea>
-        <button class="paste-btn" onclick="addPlayersFromPaste()">📥 เพิ่มผู้เล่น (ทับของเดิม)</button>
+        <button class="paste-btn" id="paste-btn" onclick="addPlayersFromPaste()">📥 เพิ่มผู้เล่น</button>
         <div class="paste-hint" id="paste-hint">ระบบจะตัด "1.", "2.", emoji header ออกอัตโนมัติ</div>
       </div>
 
@@ -1755,6 +1773,16 @@ body .bill-lock-btn.buffet-off{display:none !important}
           <div class="setup-title">💰 ตั้งค่ารอบ</div>
         </div>
         <div class="setup-body">
+          <div class="send-card">
+            <div class="send-per" id="send-per"></div>
+            <div class="send-detail" id="send-detail"></div>
+            <div class="slip-flag bad" id="send-warn" hidden></div>
+            <button type="button" class="big-image-btn" id="send-price-btn" onclick="sendPrice()">
+              <span>📢 ส่งราคาเข้า LINE</span>
+              <small>ล็อกราคา + ทำรูปพร้อม QR โอนเงิน</small>
+            </button>
+            <button type="button" id="bill-lock-btn" class="bill-lock-btn admin-only-inline" onclick="toggleBillLock()" hidden>ล็อกราคาแล้ว · ปลดล็อก</button>
+          </div>
           <!-- Court Breakdown Section (ใหม่) -->
           <div class="court-breakdown-section">
             <div class="breakdown-label">🏸 คอร์ท <span id="court-count-label" style="font-weight:400;color:var(--mute);font-size:13px;letter-spacing:0">(จองสนามจำนวน <b id="court-count-num" style="color:var(--blue);font-weight:600">0</b> คอร์ท)</span></div>
@@ -1829,17 +1857,12 @@ body .bill-lock-btn.buffet-off{display:none !important}
                 <span class="ov-unit">บาท/คน</span>
               </div>
               <div class="ov-hint" id="ov-hint">ระบบปัดขึ้นเต็ม 10 ให้แล้ว · พิมพ์เพื่อปรับเอง</div>
-              <button type="button" id="bill-lock-btn" class="bill-lock-btn admin-only-inline" onclick="toggleBillLock()">🔒 ล็อกราคา</button>
               <div class="gongklang-row" id="gongklang-row" style="display:none">
                 💰 เก็บเข้ากองกลาง: <b id="gongklang-amt">0</b> บาท
               </div>
             </div>
           </div>
 
-          <button class="big-image-btn" style="margin-top:16px" onclick="openCostImage()">
-            <span>🖼️ ทำรูปราคาส่งเข้า LINE</span>
-            <small>รูปสรุปยอด + QR โอนเงิน · ส่งเข้ากลุ่ม LINE ได้เลย</small>
-          </button>
         </div>
       </div>
     </div>
@@ -1853,6 +1876,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
       <div id="slip-perm" class="slip-perm"></div>
       <!-- เริ่มเก็บเงิน / ปิดรอบ (แอดมินกด · คนเก็บเงินเห็นสถานะ) -->
       <div id="collect-bar" class="collect-bar" style="display:none"></div>
+      <div id="slip-inline" onclick="onSlipInlineClick(event)"></div>
       <button id="slip-banner" class="slip-banner" onclick="openSlipModal()">
         <span id="slip-banner-new">🧾 สลิปรอแอดมินตรวจ <b id="slip-banner-n">0</b> ใบ</span><span id="slip-banner-other" style="display:none"></span><span>›</span>
       </button>
@@ -1881,6 +1905,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
         <button type="button" data-f="all" onclick="setPayFilter('all')">ทั้งหมด 0</button>
         <button type="button" id="pay-search-btn" onclick="togglePaySearch()" aria-label="ค้นหาชื่อ" hidden>🔍</button>
       </div>
+      <div class="pay-undo" id="pay-undo" role="status" hidden><span id="pay-undo-text"></span><button type="button" onclick="undoPay()">↩️ เลิกทำ</button></div>
       <input id="pay-search" placeholder="พิมพ์ชื่อที่ต้องการหา" autocomplete="off" oninput="onPaySearch(this.value)" hidden/>
       <div class="player-table" id="player-table"></div>
       <div class="pay-empty" id="pay-empty" hidden></div>
@@ -1905,7 +1930,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.9.0 · build 2027-01-01 18:18 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.9.0 · build 2027-01-01 19:52 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ ทีมงาน (เจ้าของก๊วนเท่านั้น) ============ -->
@@ -2640,21 +2665,49 @@ function thaiDateShort(isoStr){
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
 const APP_VERSION = '5.9.0';
-const APP_BUILD = '2027-01-01 18:18';
+const APP_BUILD = '2027-01-01 19:52';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
 
+/* คอร์ท/ชั่วโมง/ค่าคอร์ท ของรอบใหม่ = ของรอบก่อน */
+const LAST_SETUP_KEY = 'payment_last_setup';
+const copyCourts = cs => cs.map(c => ({ name: String(c.name), hours: Number(c.hours) || 2 }));
+function lastSetup(){
+  try{
+    const x = JSON.parse(localStorage.getItem(LAST_SETUP_KEY) || 'null');
+    return x && Array.isArray(x.courts) && x.courts.length ? x : null;
+  }catch(e){ return null; }
+}
+function rememberSetup(s){
+  if(!s || !Array.isArray(s.courts) || !s.courts.length) return;
+  try{ localStorage.setItem(LAST_SETUP_KEY, JSON.stringify({ courts: copyCourts(s.courts), courtRate: s.courtRate || DEFAULT_COURT_RATE })); }catch(e){}
+}
+/** เครื่องใหม่ (ยังไม่เคยจำ) → อ่านรอบล่าสุดจาก cloud (แอดมิน) แล้วเติมให้รอบที่ยังไม่ได้บันทึก */
+let _lastSetupAsked = false;
+async function loadLastSetup(){
+  if(_lastSetupAsked || !_adminMode || lastSetup()) return;
+  _lastSetupAsked = true;
+  try{
+    const snap = await db.collection('payment_sessions').orderBy('createdAt', 'desc').limit(5).get();
+    const prev = snap.docs.filter(x => x.id !== editingId).map(x => x.data()).find(d => Array.isArray(d.courts) && d.courts.length && (d.players || []).length);
+    if(!prev || lastSetup()) return;
+    const pristine = !editingId && !session.id && JSON.stringify(session.courts) === JSON.stringify(newSession().courts);
+    rememberSetup(prev);
+    if(pristine){ const n = newSession(); session.courts = n.courts; session.courtRate = n.courtRate; setSetupInputsFromSession(); renderSummary(); }
+  }catch(e){ console.warn('[setup] last', e && e.code); }
+}
+
 function newSession(){
-  const iso = todayISO();
+  const iso = todayISO(), last = lastSetup();
   return {
     id:          null,
     date:        iso,
     dateDisplay: thaiDate(iso),
     status:      'open',
     // ── Court Breakdown (ใหม่) — แต่ละคอร์ทมีชั่วโมงแยก
-    courtRate:     DEFAULT_COURT_RATE,
-    courts:        [{name: '3', hours: 2}, {name: '4', hours: 2}, {name: '5', hours: 2}],  // court breakdown array (default: 3, 4, 5 with 2 hours each)
+    courtRate:     (last && last.courtRate) || DEFAULT_COURT_RATE,
+    courts:        last ? copyCourts(last.courts) : [{name: '3', hours: 2}, {name: '4', hours: 2}, {name: '5', hours: 2}],  // ของรอบก่อน · ไม่มี = 3, 4, 5 คอร์ทละ 2 ชม.
     courtFee:      0,    // = total court-hours × courtRate
     shuttlePrice:  DEFAULT_SHUTTLE_PRICE,
     shuttleCount:  0,
@@ -3126,6 +3179,7 @@ function adoptSession(docId, d){
   mergeRemoteIntoSession(d);
   subscribeToSession(docId);
   unsubscribeFromTodayOpenQuery();
+  landAdmin();
   toast('🔄 พบรอบที่เปิดอยู่ · sync แล้ว');
 }
 
@@ -3484,6 +3538,7 @@ async function cloudSync(){
   _writeInFlight++;
   updateAutosaveLabel('syncing');
   console.log('[cloudSync] Starting', { editingId, playerCount: session.players.length, inFlight: _writeInFlight });
+  if(session.players.length && session.status !== 'complete') rememberSetup(session);
 
   try{
     if(!editingId) await stampBillingForNewDoc();
@@ -3758,10 +3813,11 @@ function togglePay(id, type){
     p.transfer = !p.transfer;
     if(p.transfer) p.cash = false; // เลือก transfer → ยกเลิก cash
   }
-  _paySticky.add(id);   // คนที่เพิ่งกดยังอยู่ในรายการ (กดผิดแก้ได้ทันที) จนกว่าจะแตะตัวกรองใหม่
   // ✅ Surgical update — แค่ toggle class ของ player card นี้ ไม่ rebuild ทั้ง table
   updatePlayerCardUI(id);
   renderSummary(); // safe — แค่ update text ไม่ rebuild player cards
+  // คนที่จ่ายแล้วหายจากรายการ "ค้าง" ทันที → มีปุ่มเลิกทำไว้กันกดพลาด
+  showPayUndo(_payFilter === 'unpaid' && p[type] ? p : null, type);
   // ✅ บันทึกทันที — ไม่รอ debounce (กัน user refresh แล้วหาย)
   saveDraft();
   flushSyncNow();
@@ -4166,6 +4222,7 @@ function renderSummary(){
   }
   renderCollectBar();
   applyPayFilter();
+  renderSendCard();
   const ppInput = document.getElementById('per-person');
   if(ppInput) ppInput.value = pp;
   // sync hidden court-fee เพื่อ compat
@@ -4214,8 +4271,8 @@ function renderSummary(){
   const finBtn = document.getElementById('btn-complete');
   if(finBtn){
     const isComplete = session?.status === 'complete';
-    finBtn.style.display = !isComplete ? 'flex' : 'none';
-    finBtn.disabled = false;
+    finBtn.style.display = !isComplete && !collectClosed() ? 'flex' : 'none';   // ปิดรอบแล้ว: ปุ่มย้ายขึ้นไปอยู่ในการ์ดด้านบน
+    finBtn.disabled = _completing;
     finBtn.textContent = '🏁 เล่นเสร็จ · คิดกองกลาง';
     finBtn.classList.toggle('secondary', !(session && session.collect));   // ปุ่มหลักมีปุ่มเดียว: ยังไม่เริ่มเก็บเงิน = เริ่มเก็บเงิน
   }
@@ -4229,6 +4286,7 @@ function renderSummary(){
   // อัปเดต badge ของ tab + sync player list mini
   if(typeof updateSelectionCount === 'function') updateSelectionCount();
   if(typeof renderPlayerListMini === 'function') renderPlayerListMini();
+  slipRenderInline();
   slipScheduleAuto();    // รายชื่อ/ราคาเปลี่ยน → ลองจับคู่สลิปที่รออยู่อีกรอบ
 }
 
@@ -4257,13 +4315,16 @@ function changeSessionDate(newIso){
 /* ================================================================
    COMPLETE / CLEAR SESSION
    ================================================================ */
+let _completing = false;
 async function completeSession(){
   if(!_adminMode) return;
   if(!session.players.length){ toast('ยังไม่มีรายชื่อ'); return; }
   const cashN  = session.players.filter(p => p.cash).length;
   const transN = session.players.filter(p => p.transfer).length;
   const paidN  = cashN + transN;
-  if(!confirm('เล่นเสร็จแล้ว? บันทึกและคิดกองกลาง')) return;
+  if(_completing || !confirm('เล่นเสร็จแล้ว? บันทึกและคิดกองกลาง')) return;
+  _completing = true;
+  renderCollectBar();
 
   const btn = document.getElementById('btn-complete');
   btn.disabled = true;
@@ -4339,8 +4400,10 @@ async function completeSession(){
       // ไม่ throw — ไม่ให้ทับ flow จบรอบ
     }
     clearDraft();
+    rememberSetup(payload);
     toast('🏁 บันทึกเล่นเสร็จ · คิดกองกลางแล้ว');
     setTimeout(() => {
+      _completing = false;
       unsubscribeFromSession();
       clearPayBase();
       editingId = null;
@@ -4358,6 +4421,7 @@ async function completeSession(){
   }catch(e){
     console.error(e);
     session.status = prevStatus;   // เขียนไม่สำเร็จ = รอบยังไม่จบ
+    _completing = false;
     toast(e.code === 'too-many-reverses' ? TOO_MANY_REVERSES : 'บันทึกเล่นเสร็จไม่สำเร็จ · ' + thaiErr(e));
     btn.disabled = false;
     renderSummary();
@@ -4418,6 +4482,7 @@ let _collectBusy = false;
 
 /** รอบที่เปิดอยู่ใน cloud แต่ยังไม่เคยเริ่มเก็บเงิน (เอกสารก่อน 5.8) → แถบส้มเตือน */
 const collectWarn = () => !!(editingId && session && !session.collect && session.status !== 'complete' && session.players.length);
+const collectClosed = () => !!(_adminMode && session && session.collect === 'done' && session.status !== 'complete' && session.players.length);
 
 function renderCollectBar(){
   const el = document.getElementById('collect-bar');
@@ -4431,8 +4496,8 @@ function renderCollectBar(){
     : '<div class="collect-chip">ยังไม่เริ่มเก็บเงิน</div>';
   const btn = (to, label, primary) => `<button type="button" class="collect-btn${primary ? ' primary' : ''}" data-collect="${to}" onclick="setCollect('${to}')"${_collectBusy ? ' disabled' : ''}>${label}</button>`;
   const ctl = !_adminMode ? ''
-    : c === 'on' ? btn('done', 'ปิดรอบ') + '<div class="collect-help">บอทหยุดรับสลิป</div>'
-    : c === 'done' ? btn('on', 'เปิดรอบอีกครั้ง')
+    : c === 'on' ? btn('done', 'ปิดรอบ') + '<div class="collect-help">กดแล้วบอทจะหยุดรับสลิป</div>'
+    : c === 'done' ? (collectClosed() ? `<button type="button" class="collect-btn primary" id="btn-complete-top" onclick="completeSession()"${_completing ? ' disabled' : ''}>🏁 เล่นเสร็จ · คิดกองกลาง</button>` : '') + btn('on', 'เปิดรอบอีกครั้ง')
     : btn('on', '💰 เริ่มเก็บเงิน', true) + '<div class="collect-help">บอทรับสลิปหลังกดปุ่มนี้</div>';
   el.innerHTML = chip + ctl;
   el.classList.toggle('warn', warn);
@@ -5638,6 +5703,7 @@ function slipRenderAll(){
     const n = document.getElementById('slip-banner-n');
     if(n) n.textContent = _slips.length;
   }
+  slipRenderInline();   // หลังตั้งแถบด้านบน: ถ้ายืนยันจากรายการได้ครบทุกใบ จะซ่อนแถบ
   const perm = document.getElementById('slip-perm');
   if(perm){
     perm.style.display = (_adminMode && _slipPermDenied) ? 'block' : 'none';
@@ -5662,17 +5728,72 @@ function closeSlipModal(){
 const slipPickKey = (sid, pid) => `${sid}|${pid}`;
 function slipPickParse(key){ const i = key.indexOf('|'); return { sid: key.slice(0, i), pid: key.slice(i + 1) }; }
 
-function slipPicks(s, a){
-  if(!_slipPick.has(s.id)){
-    // ค่าเริ่มต้น = ชื่อที่ระบบเดาได้ (ถ้ายอดรวมของรอบเหล่านั้นไม่เกินยอดสลิป)
+/** ค่าเริ่มต้น = ชื่อที่ระบบเดาได้ (ถ้ายอดรวมของรอบเหล่านั้นไม่เกินยอดสลิป) */
+function slipDefaultPicks(a){
     const sum = a.matches.reduce((t, m) => t + slipOwed(a, m.sid, m.pid), 0);
     let pre = (a.amt === null || sum <= a.amt) ? a.matches.map(m => slipPickKey(m.sid, m.pid)) : [];
     if(a.how === 'line'){                                   // เดาจากชื่อ LINE: เลือกให้ (ไม่ติ๊กอัตโนมัติ)
       const x = a.cands.find(y => y.suggest.length);
       if(x) pre = [slipPickKey(x.c.sid, x.suggest[0].id)];
     }
-    _slipPick.set(s.id, new Set(pre));
-  }
+    return pre;
+}
+
+/** สลิปที่ยืนยันได้ในแตะเดียวจากรายการ: ตรวจกับธนาคารผ่าน ไม่มีธงเตือน · เดาได้กลุ่มผู้จ่ายเดียวในรอบเดียว · ยอดตรงพอดี */
+function slipSuggestion(s){
+  if(s.verified !== true || s.verifyError || s.providerDup || s.receiverOk === false) return null;
+  const a = slipAnalyze(s);
+  if(a.auto || a.cashCollector || a.alreadyPaidHint || a.amt === null) return null;
+  const keys = slipDefaultPicks(a);
+  const picks = keys.map(slipPickParse);
+  if(!picks.length || picks.some(x => x.sid !== picks[0].sid) || slipExpected(a, keys) !== a.amt) return null;
+  const c = a.cands.find(x => x.c.sid === picks[0].sid).c;
+  const players = picks.map(x => c.players.find(p => p.id === x.pid));
+  if(new Set(players.map(p => payRoot(c.players, p))).size !== 1) return null;
+  return { a, c, picks, key: keys.join(','), names: players.map(p => dupName(c.players, p)).join(', ') };
+}
+
+function slipRenderInline(){
+  const el = document.getElementById('slip-inline');
+  if(!el) return;
+  const list = (_adminMode && _slipSessionsLoaded && _slipAliasesLoaded) ? _slips : [];
+  const taken = new Set();   // สองสลิปเดาชื่อเดียวกัน → แสดงปุ่มเดียว (อีกใบเปิดดูในหน้าสลิป)
+  let shown = 0;
+  el.innerHTML = list.map(s => {
+    const g = shown < 3 ? slipSuggestion(s) : null;
+    if(!g || g.picks.some(x => taken.has(x.sid + '|' + x.pid))) return '';
+    shown++;
+    g.picks.forEach(x => taken.add(x.sid + '|' + x.pid));
+    const busy = _slipBusy.has(s.id);
+    return `<div class="slip-card" data-slip="${escHtml(s.id)}" data-key="${escHtml(g.key)}">
+      <div class="slip-top"><span class="slip-amt">${fmtBaht(g.a.amt)}฿</span>
+        <span class="slip-who">${escHtml(s.senderName || 'ไม่ทราบชื่อผู้โอน')}</span>
+        ${s.lineName ? `<span class="slip-line">LINE: ${escHtml(s.lineName)}</span>` : ''}</div>
+      ${s.note ? `<div class="slip-note">💬 ${escHtml(s.note)}</div>` : ''}
+      ${g.a.how === 'line' ? '<div class="slip-flag">⚠️ เดาจากชื่อ LINE — ยืนยันครั้งนี้ รอบหน้าระบบจำได้</div>' : ''}
+      ${g.c.isCurrent ? '' : `<div class="slip-flag">⚠️ จ่ายย้อนหลังรอบ ${escHtml(g.c.dateDisplay)}</div>`}
+      <div class="slip-actions"><button type="button" class="primary" data-in="ok" ${busy ? 'disabled' : ''}>${busy ? 'กำลังบันทึก…' : `✅ ยืนยัน ${escHtml(g.names)}`}</button>
+        <button type="button" data-in="more">อื่นๆ ›</button></div>
+    </div>`;
+  }).join('');
+  const banner = document.getElementById('slip-banner');   // สลิปทุกใบมีปุ่มในรายการแล้ว → ไม่ต้องมีแถบซ้ำ (ประหยัดที่)
+  if(banner) banner.style.display = _adminMode && (_otherSlips.length || _slips.length > shown) ? 'flex' : 'none';
+}
+
+function onSlipInlineClick(ev){
+  const b = ev.target.closest('button[data-in]');
+  if(!b) return;
+  if(b.dataset.in === 'more') return openSlipModal();
+  const card = b.closest('.slip-card');
+  const s = _slips.find(x => x.id === card.dataset.slip);
+  const g = s && slipSuggestion(s);
+  if(!g || g.key !== card.dataset.key){ toast('รายชื่อเปลี่ยนไปแล้ว กรุณาดูอีกครั้ง'); slipRenderInline(); return; }
+  b.disabled = true;
+  slipApply(s, g.picks, false);
+}
+
+function slipPicks(s, a){
+  if(!_slipPick.has(s.id)) _slipPick.set(s.id, new Set(slipDefaultPicks(a)));
   const set = _slipPick.get(s.id);
   const valid = new Set(a.cands.flatMap(x => x.c.unpaid.map(p => slipPickKey(x.c.sid, p.id))));
   [...set].forEach(k => { if(!valid.has(k)) set.delete(k); });   // คนที่จ่ายไปแล้ว/ถูกลบ
@@ -5771,6 +5892,8 @@ function onSlipModalClick(ev){
   } else if(act === 'pick'){
     const set = _slipPick.get(s.id) || new Set();
     const key = slipPickKey(btn.dataset.sid, btn.dataset.pid);
+    // ชื่อเดียวที่เลือกอยู่: แตะซ้ำไม่ยกเลิก (กันปุ่มกลายเป็น "ยืนยัน (0 คน)") · เปลี่ยนคน = แตะชื่อใหม่ แล้วแตะชื่อเดิมออก
+    if(set.has(key) && set.size === 1){ toast('เลือกชื่อนี้อยู่แล้ว · กดปุ่ม ✅ ยืนยัน ด้านล่าง', 3000); return; }
     if(set.has(key)) set.delete(key); else set.add(key);
     _slipPick.set(s.id, set);
     renderSlipModal();
@@ -5907,6 +6030,8 @@ function applyAdminMode(){
     else if(currentSection !== 'members') switchSection('members');
     return;
   }
+  landAdmin();
+  loadLastSetup();
   if(vh && vh.style.display !== 'none') loadHistory();
   if(vp && vp.style.display !== 'none') renderPool();
   if(vs && vs.style.display !== 'none') renderStock();
@@ -6158,6 +6283,14 @@ function switchTab(tab){
    ================================================================ */
 let currentSection = 'members'; // 'members' | 'price' | 'payment'
 
+/** แอดมินเปิดแอปมาที่ 📥 รับเงิน เมื่อรอบมีรายชื่อแล้ว (ครั้งเดียว · ถ้ากดแท็บ/เริ่มพิมพ์รายชื่อเองแล้วไม่ย้าย) */
+let _landed = false;
+function landAdmin(){
+  if(_landed || !_adminMode || !session || !session.players.length) return;
+  _landed = true;
+  if(currentSection === 'members') switchSection('payment');
+}
+
 function switchSection(name){
   currentSection = name;
   const sm = document.getElementById('section-members');
@@ -6257,6 +6390,7 @@ function syncHeadcountInput(){
 /** กดปุ่ม "เพิ่มผู้เล่น" — REPLACE player list ทั้งหมดจากข้อความ paste */
 function addPlayersFromPaste(){
   if(!_adminMode) return;
+  _landed = true;
   const ta = document.getElementById('paste-input');
   const text = ta?.value || '';
   const roster = parseRoster(text);
@@ -6316,6 +6450,12 @@ function renderPlayerListMini(){
 }
 
 function updateSelectionCount(){
+  const pb = document.getElementById('paste-btn');
+  if(pb){   // มีรายชื่ออยู่แล้ว = ปุ่มนี้ลบของเดิม → ปุ่มรองสีเทา (ยังถามยืนยันก่อนเสมอ)
+    const has = !!(session && session.players.length);
+    pb.classList.toggle('secondary', has);
+    pb.textContent = has ? '📥 เพิ่มผู้เล่น (ทับของเดิม)' : '📥 เพิ่มผู้เล่น';
+  }
   const n = (session?.players?.length) || 0;
   const a = document.getElementById('sel-count');
   const b = document.getElementById('sel-count-big');
@@ -6325,6 +6465,7 @@ function updateSelectionCount(){
 
 /** เพิ่มผู้เล่นทีละคน (manual จาก input) */
 function addNewMember(){
+  _landed = true;
   if(!_adminMode) return;
   const inp = document.getElementById('new-member-name');
   const name = (inp?.value || '').trim();
@@ -6542,7 +6683,7 @@ function toggleBillLock(){
 
 function updateBillLockUI(){
   const b = document.getElementById('bill-lock-btn');
-  if(b) b.textContent = session && session.billFinalAt ? '🔓 ปลดล็อกราคา' : '🔒 ล็อกราคา';
+  if(b) b.hidden = !(session && session.billFinalAt);   // ล็อกเกิดตอนกด "ส่งราคาเข้า LINE" · ปุ่มนี้ไว้ปลดล็อก
 }
 
 // Any setup input change → recompute summary + save
@@ -7775,14 +7916,36 @@ async function renderCostImage(d){
   return new Promise(res => out.toBlob(res, 'image/jpeg', 0.92));
 }
 
-async function openCostImage(){
+/** การ์ดบนสุดของแท็บราคา: ตัวเลขที่จะส่ง + คำเตือนเก็บไม่พอ (แทน confirm เดิม) */
+function renderSendCard(){
+  const per = document.getElementById('send-per');
+  if(!per) return;
+  const d = getCostImageData();
+  const courts = [...document.querySelectorAll('.court-item .court-name')].map(e => e.value).join(', ');
+  per.textContent = d.perPerson > 0 ? `คนละ ${fmtBaht(d.perPerson)} บาท · ${d.players} คน` : 'ยังไม่มีราคา';
+  document.getElementById('send-detail').textContent = `คอร์ท ${courts || '-'} · รวม ${fmtHr(d.courtHours)} ชม. · ลูก ${d.shuttleCount} ลูก`;
+  const short = d.perPerson > 0 && d.players > 0 && d.perPerson * d.players < d.totalCost;
+  const warn = document.getElementById('send-warn');
+  warn.hidden = !short;
+  warn.textContent = short ? `⚠️ เก็บได้ ${fmtBaht(d.perPerson * d.players)} บาท น้อยกว่าค่าใช้จ่าย ${fmtBaht(d.totalCost)} บาท` : '';
+  updateBillLockUI();
+}
+
+const lineShareText = d => `🏸 ก๊วนอยากตี ต้องได้ตี · ${d.dateLabel}\n💰 คนละ ${fmtBaht(d.perPerson)} บาท` +
+  `\nค่าคอร์ท ${fmtBaht(d.courtFee)} + ค่าลูก ${fmtBaht(d.shuttleCost)} = ${fmtBaht(d.totalCost)} บาท` +
+  (d.buffetNote ? `\n${d.buffetNote}` : '') + `\nโอนตาม QR แล้วส่งสลิปในกลุ่มได้เลย`;
+
+/** ปุ่มเดียว: ล็อกราคา → ทำรูป → เปิดหน้าแชร์ */
+let _sending = false;
+async function sendPrice(){
+  if(_sending) return;
   refreshAutoOverride();
   renderSummary();
   const d = getCostImageData();
   if(d.totalCost <= 0) return toast('ใส่คอร์ทและจำนวนลูกก่อน');
   if(d.perPerson <= 0) return toast('ยังไม่มีราคาที่จะแจ้ง (ใส่จำนวนผู้เล่นก่อน)');
-  if(d.players > 0 && d.perPerson * d.players < d.totalCost &&
-     !confirm(`ค่าใช้จ่ายคนละ ${fmtBaht(d.perPerson)} × ${d.players} คน = ${fmtBaht(d.perPerson * d.players)} บาท\nน้อยกว่าค่าใช้จ่าย ${fmtBaht(d.totalCost)} บาท\n\nสร้างรูปต่อเลยไหม?`)) return;
+  if(_adminMode && !session.billFinalAt && sessionBilling(session).mode !== 'buffet') toggleBillLock();
+  _sending = true;
   const img = document.getElementById('ci-img');
   img.style.display = 'none';
   document.getElementById('ci-loading').style.display = 'block';
@@ -7797,10 +7960,34 @@ async function openCostImage(){
     });
     img.style.display = 'block';
     document.getElementById('ci-loading').style.display = 'none';
+    if(_adminMode) await sharePrice(d);
   }catch(e){
     console.error('[costImage]', e);
     document.getElementById('ci-loading').textContent = 'สร้างรูปไม่สำเร็จ · ' + thaiErr(e);
+  }finally{ _sending = false; }
+}
+
+/** นอกแอป LINE: share sheet ของเครื่อง (ส่งรูปเต็ม) · ในแอป LINE: เลือกแชท ส่งข้อความราคา + รูป QR · ไม่ได้ทั้งคู่: กดค้างที่รูป */
+async function sharePrice(d){
+  const file = new File([_costImageBlob], costImageFileName(), { type: 'image/jpeg' });
+  const inClient = !!(window.liff && liff.isInClient && liff.isInClient());
+  if(!inClient && navigator.canShare && navigator.canShare({ files: [file] })){
+    try{ await navigator.share({ files: [file] }); }
+    catch(e){ if(e.name !== 'AbortError') toast('แตะ "บันทึกลงอัลบั้มรูป" เพื่อส่งรูป', 3500); }
+    return;
   }
+  try{
+    await ensureLiff();
+    if(liff.isLoggedIn() && liff.isApiAvailable('shareTargetPicker')){
+      const qr = new URL('qr-payment.png', location.href).href;
+      const res = await liff.shareTargetPicker([{ type: 'text', text: lineShareText(d) },
+        { type: 'image', originalContentUrl: qr, previewImageUrl: qr }], { isMultiple: true });
+      if(res){ closeCostImage(); toast('✅ ส่งราคาเข้า LINE แล้ว'); }
+      else toast('ยกเลิกการส่ง · ราคาล็อกไว้แล้ว กดส่งใหม่ได้');
+      return;
+    }
+  }catch(e){ console.warn('[price] share', e && e.code); }
+  toast('กดค้างที่รูป → บันทึก แล้วส่งในกลุ่ม LINE', 3500);
 }
 
 function closeCostImage(){
@@ -7871,7 +8058,8 @@ async function checkCloudSessionStatus(docId){
 const LINE_PIC_PREFIX = 'https://profile.line-scdn.net/';   // CSP อนุญาตรูปจาก host นี้ host เดียว
 const linePic = u => (typeof u === 'string' && u.startsWith(LINE_PIC_PREFIX)) ? u : '';
 const show = (id, on) => { document.getElementById(id).style.display = on ? 'flex' : 'none'; };
-const cutName = (s, n) => Array.from(String(s || '')).slice(0, n).join('');
+/** ตัดไม่ให้เกิน n หน่วย UTF-16 (rules นับอีโมจิเป็น 2) โดยไม่ผ่ากลางอีโมจิ */
+const cutName = (s, n) => { let out = ''; for(const ch of String(s || '')){ if(out.length + ch.length > n) break; out += ch; } return out; };
 
 function headerApply(){
   document.getElementById('menu-btn').hidden = !_authUser;
@@ -7932,8 +8120,24 @@ function onRowSheetClick(ev){
 }
 
 /* ── รายการรับเงิน: ค้างก่อน ── */
-let _payFilter = 'unpaid', _paySid = '', _payQuery = '', _paySticky = new Set();
-function setPayFilter(f){ _payFilter = f; _paySticky.clear(); applyPayFilter(); }
+let _payFilter = 'unpaid', _paySid = '', _payQuery = '', _undo = null, _undoTimer = null;
+function setPayFilter(f){ _payFilter = f; showPayUndo(null); applyPayFilter(); }
+function showPayUndo(p, type){
+  clearTimeout(_undoTimer);
+  _undo = p ? { sid: _paySid, id: p.id, type } : null;
+  const el = document.getElementById('pay-undo');
+  el.hidden = !p;
+  if(!p) return;
+  document.getElementById('pay-undo-text').textContent = `✓ ${p.name} จ่าย${type === 'cash' ? 'สด' : 'โอน'}แล้ว`;
+  _undoTimer = setTimeout(() => showPayUndo(null), 8000);
+}
+function undoPay(){
+  const u = _undo;
+  showPayUndo(null);
+  if(!u || u.sid !== _paySid) return;
+  const p = session.players.find(x => x.id === u.id);
+  if(p && p[u.type]) togglePay(u.id, u.type);
+}
 function togglePaySearch(){
   const i = document.getElementById('pay-search');
   i.hidden = !i.hidden;
@@ -7944,7 +8148,7 @@ function applyPayFilter(){
   if(!session) return;
   const sid = session.id || editingId || '';
   if(_paySid && sid !== _paySid){   // เปลี่ยนรอบ → กลับไปหน้าคนค้าง
-    _payFilter = 'unpaid'; _paySticky.clear(); _payQuery = '';
+    _payFilter = 'unpaid'; _payQuery = ''; showPayUndo(null);
     const i = document.getElementById('pay-search'); i.value = ''; i.hidden = true;
   }
   _paySid = sid;
@@ -7960,7 +8164,7 @@ function applyPayFilter(){
     const p = ps.find(x => String(x.id) === card.dataset.playerId);
     if(!p) return;
     const isPaid = !!(p.cash || p.transfer);
-    const inTab = _payFilter === 'all' || _paySticky.has(p.id) || (_payFilter === 'paid' ? isPaid : !isPaid);
+    const inTab = _payFilter === 'all' || (_payFilter === 'paid' ? isPaid : !isPaid);
     card.hidden = !(inTab && (!_payQuery || String(p.name).toLowerCase().includes(_payQuery)));
     if(!card.hidden) shown++;
   });
@@ -8027,6 +8231,7 @@ function armBtn(act, id, label){
   const on = _armed === act + ':' + id;
   return `<button type="button" class="t-btn${on ? ' armed' : ''}" data-t="${act}" data-id="${escHtml(id)}">${on ? 'แตะอีกครั้ง = ' : ''}${label}</button>`;
 }
+const _codeOk = new Set();   // คำขอที่เจ้าของติ๊กแล้วว่าเลขตรง (ผูกกับรหัส+เลข)
 function renderTeam(){
   document.getElementById('menu-dot').hidden = !pendingClaims().length;
   const body = document.getElementById('team-body');
@@ -8047,19 +8252,29 @@ function renderTeam(){
     return `<div class="team-card" data-invite="${escHtml(id)}">
       <div class="team-row">${picHtml(v.claimPic, name, true)}<span class="team-who"><b>${escHtml(name)}</b><small>ขอเป็น ${ROLE_TH[v.role] || ''} · เปิดลิงก์${ago(v.claimedAt)}</small>
         ${cur === 'admin' || cur === 'cashier' ? `<small>ตอนนี้เป็น ${ROLE_TH[cur]} อยู่แล้ว</small>` : ''}${live ? '' : '<small>หมดอายุแล้ว · ส่งลิงก์ใหม่</small>'}</span></div>
-      <div class="slip-actions">${armBtn('notme', id, 'ไม่ใช่คนนี้')}${live ? `<button type="button" class="t-btn primary" style="flex:1" data-t="approve" data-id="${escHtml(id)}" ${_teamBusy ? 'disabled' : ''}>✅ อนุมัติ</button>` : ''}</div></div>`;
+      ${live ? `<div class="claim-code">${escHtml(v.claimCode || '----')}</div>
+      <label class="code-ok"><input type="checkbox" data-code="${escHtml(id + ':' + v.claimCode)}" ${_codeOk.has(id + ':' + v.claimCode) ? 'checked' : ''} onchange="onCodeCheck(this)">เขาบอกเลขนี้กับฉัน · ตรงกัน</label>` : ''}
+      <div class="slip-actions">${armBtn('notme', id, 'ไม่ใช่คนนี้')}${live ? `<button type="button" class="t-btn primary" style="flex:1" data-t="approve" data-id="${escHtml(id)}" ${_teamBusy || !_codeOk.has(id + ':' + v.claimCode) ? 'disabled' : ''}>✅ อนุมัติ</button>` : ''}</div></div>`;
   }).join('');
   const open = [..._invites].filter(([, v]) => v.status === 'open' && msOf(v.expiresAt) > now).map(([id, v]) =>
     `<div class="team-row" data-invite="${escHtml(id)}"><span class="team-who">${ROLE_TH[v.role] || ''}<small>หมดอายุใน ${Math.max(1, Math.round((msOf(v.expiresAt) - now) / 3600e3))} ชม.</small></span>${armBtn('cancel', id, 'ยกเลิก')}</div>`).join('');
   body.innerHTML = rows + (pend ? '<div class="team-head">รออนุมัติ</div>' + pend : '') + (open ? '<div class="team-head">ลิงก์ที่ยังไม่มีคนใช้</div>' + open : '')
     + `<button type="button" class="t-btn wide${pendingClaims().length ? '' : ' primary'}" data-t="new">➕ เชิญคนมาช่วย</button>`;
 }
+function onCodeCheck(box){
+  if(box.checked) _codeOk.add(box.dataset.code); else _codeOk.delete(box.dataset.code);
+  renderTeam();
+}
 function onTeamClick(ev){
   const b = ev.target.closest('button[data-t]');
   if(!b || _teamBusy) return;
   const act = b.dataset.t, id = b.dataset.id;
   if(act === 'new') return openInviteNew();
-  if(act === 'approve') return teamRun(() => approveInvite(id));
+  if(act === 'approve'){
+    const v = _invites.get(id) || {};
+    if(!_codeOk.has(id + ':' + v.claimCode)) return toast('ถามเลข 4 หลักจากเขา แล้วติ๊กว่าตรงกันก่อน', 3500);
+    return teamRun(() => approveInvite(id, v.claimCode));
+  }
   const key = act + ':' + id;
   clearTimeout(_armTimer);
   if(_armed !== key){
@@ -8077,10 +8292,10 @@ async function teamRun(fn){
   finally{ _teamBusy = false; renderTeam(); }
 }
 const stamp = () => firebase.firestore.FieldValue.serverTimestamp();
-async function approveInvite(code){
+async function approveInvite(code, claimCode){
   const invRef = db.collection('staff_invites').doc(code);
   const inv = (await invRef.get()).data();
-  if(!inv || inv.status !== 'claimed' || msOf(inv.expiresAt) <= Date.now()){ toast('คำขอนี้ใช้ไม่ได้แล้ว'); return; }
+  if(!inv || inv.status !== 'claimed' || msOf(inv.expiresAt) <= Date.now() || inv.claimCode !== claimCode){ toast('คำขอนี้ใช้ไม่ได้แล้ว'); return; }
   const uid = inv.claimedBy, ref = db.collection('app_admins').doc(uid);
   const snap = await ref.get(), old = snap.exists ? snap.data() : null;
   if(old && 'super' in old){ toast('แก้สิทธิ์เจ้าของก๊วนจากหน้านี้ไม่ได้'); return; }
@@ -8089,9 +8304,9 @@ async function approveInvite(code){
   const data = { role: inv.role, grantedBy: me, grantedAt: stamp(), prevRole, logId: log.id, inviteId: code };
   // คนเดิมเก็บชื่อเดิมไว้ (ประวัติรับเงินอ้างชื่อนี้) · label ยาวเกิน 30 (ตั้งเองใน console) ต้องตัดก่อน rules ถึงยอม
   if(!old || !old.label) data.label = name;
-  else if(Array.from(old.label).length > 30) data.label = cutName(old.label, 30);
+  else if(old.label.length > 30) data.label = cutName(old.label, 30);
   const batch = db.batch();
-  batch.update(invRef, { status: 'approved', approvedBy: me, approvedAt: stamp() });
+  batch.update(invRef, { status: 'approved', approvedAt: stamp(), approvedCode: claimCode });   // ไม่ใส่ uid เจ้าของ: คนถือลิงก์อ่านเอกสารนี้ได้
   if(old) batch.update(ref, data); else batch.set(ref, data);
   batch.set(log, { target: uid, role: inv.role, prevRole, by: me, at: stamp(), targetName: cutName(inv.claimName, 60), inviteId: code });
   await batch.commit();
@@ -8103,7 +8318,7 @@ async function revokeStaff(uid){
   if(!old || 'super' in old) return;
   const log = db.collection('role_log').doc(), me = _authUser.uid, prevRole = old.role || '';
   const data = { role: 'member', grantedBy: me, grantedAt: stamp(), prevRole, logId: log.id };
-  if(old.label && Array.from(old.label).length > 30) data.label = cutName(old.label, 30);
+  if(old.label && old.label.length > 30) data.label = cutName(old.label, 30);
   const batch = db.batch();
   batch.update(ref, data);
   batch.set(log, { target: uid, role: 'member', prevRole, by: me, at: stamp(), targetName: cutName(old.label, 60) });
@@ -8111,7 +8326,7 @@ async function revokeStaff(uid){
   toast('ยกเลิกสิทธิ์แล้ว');
 }
 async function cancelInvite(code){
-  await db.collection('staff_invites').doc(code).update({ status: 'cancelled', cancelledBy: _authUser.uid, cancelledAt: stamp() });
+  await db.collection('staff_invites').doc(code).update({ status: 'cancelled', cancelledAt: stamp() });
   toast('ยกเลิกลิงก์แล้ว');
 }
 
@@ -8132,7 +8347,7 @@ async function sendInvite(){
   const role = document.querySelector('input[name="inv-role"]:checked').value;
   const ref = db.collection('staff_invites').doc();
   try{
-    await ref.set({ role, status: 'open', createdBy: _authUser.uid, createdAt: stamp(),
+    await ref.set({ role, status: 'open', createdAt: stamp(),
       expiresAt: firebase.firestore.Timestamp.fromDate(new Date(Date.now() + INVITE_MS)) });
   }catch(e){ console.error('[invite] create', e && e.code); toast('สร้างลิงก์ไม่สำเร็จ · ' + thaiErr(e), 4000); btn.disabled = false; return; }
   _inviteLink = `${location.origin}${location.pathname}?invite=${ref.id}`;
@@ -8151,7 +8366,7 @@ async function sendInvite(){
 /* ═══════════════ 5.9: ฝั่งคนถูกเชิญ (?invite=รหัส) ═══════════════
    จำรหัสไว้ข้ามการ login · localStorage สำรอง 10 นาที (iOS: LINE พากลับมาแท็บใหม่) · ตัวลิงก์ไม่ให้สิทธิ์อะไรเลย */
 const INVITE_KEY = 'payment_invite';
-const INVITE_RE = /^[A-Za-z0-9_-]{20,40}$/;
+const INVITE_RE = /^[A-Za-z0-9]{20,40}$/;
 (function captureInvite(){
   const u = new URL(location.href), c = u.searchParams.get('invite');
   if(c === null) return;
@@ -8171,6 +8386,7 @@ function pendingInvite(){
 }
 function forgetInvite(){ try{ sessionStorage.removeItem(INVITE_KEY); localStorage.removeItem(INVITE_KEY); }catch(e){} }
 let _invBusy = false, _invUnsub = null;
+const inviteSend = () => inviteStep(true);
 function inviteStop(){ if(_invUnsub){ _invUnsub(); _invUnsub = null; } }
 function closeInvite(){ inviteStop(); forgetInvite(); show('invite-modal', false); }
 function inviteView(state, text, button){
@@ -8184,13 +8400,14 @@ function onInviteClick(ev){
   if(!b) return;
   if(b.dataset.inv === 'login') signInLine();
   else if(b.dataset.inv === 'retry') inviteStep();
+  else if(b.dataset.inv === 'send') inviteSend();
   else if(b.dataset.inv === 'signout') fbAuth.signOut();
   else closeInvite();
 }
 const inviteDead = () => { inviteStop(); forgetInvite(); inviteView('dead', 'ลิงก์นี้ใช้ไม่ได้แล้ว (มีคนใช้แล้ว หมดอายุ หรือถูกยกเลิก) · ขอลิงก์ใหม่จากเจ้าของก๊วน', ['close', 'ปิด']); };
 const inviteDone = role => { inviteStop(); forgetInvite(); inviteView('done', `✅ ได้รับสิทธิ์ ${ROLE_TH[role] || ''} แล้ว`, ['close', 'เริ่มใช้งาน']); };
-function inviteWait(ref){
-  inviteView('waiting', 'ส่งคำขอแล้ว · รอเจ้าของก๊วนอนุมัติ<br>(ลิงก์นี้ใช้ได้ครั้งเดียว) · บอกเจ้าของก๊วนว่าคุณเปิดลิงก์แล้ว');
+function inviteWait(ref, claimCode){
+  inviteView('waiting', `ส่งคำขอแล้ว · รอเจ้าของก๊วนอนุมัติ<br>บอกเลขนี้กับเจ้าของก๊วน<div class="claim-code" id="invite-code">${escHtml(claimCode || '----')}</div>(ลิงก์นี้ใช้ได้ครั้งเดียว)`);
   if(_invUnsub) return;
   _invUnsub = ref.onSnapshot(s => {
     const d = s.data() || {};
@@ -8198,7 +8415,11 @@ function inviteWait(ref){
     else if(d.status === 'cancelled') inviteDead();
   }, () => inviteDead());
 }
-async function inviteStep(){
+const ROLE_RANK = { cashier: 1, admin: 2 };
+const newClaimCode = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+const noLineName = () => inviteView('noname', 'บัญชี LINE นี้ไม่มีชื่อส่งมา จึงส่งคำขอไม่ได้ · ตั้งชื่อใน LINE แล้วเข้าสู่ระบบใหม่ หรือแจ้งเจ้าของก๊วน', ['signout', 'ออกจากระบบแล้วเข้าใหม่']);
+/** เปิดลิงก์ = อ่านอย่างเดียว · send = คนถูกเชิญกดปุ่ม "ส่งคำขอ" เอง */
+async function inviteStep(send){
   const code = pendingInvite();
   if(!code || !fbAuth || _invBusy) return;
   if(_signingIn || _roleLoading) return inviteView('loading', 'กำลังเข้าสู่ระบบ…');
@@ -8210,14 +8431,18 @@ async function inviteStep(){
     let d = null;
     try{ const snap = await ref.get(); d = snap.exists ? snap.data() : null; }
     catch(e){ if(!e || e.code !== 'permission-denied') throw e; }   // คนอื่นรับไปแล้ว = อ่านไม่ได้
-    if(d && d.claimedBy === uid && d.status === 'claimed' && msOf(d.expiresAt) > Date.now()) return inviteWait(ref);
+    if(d && d.claimedBy === uid && d.status === 'claimed' && msOf(d.expiresAt) > Date.now()) return inviteWait(ref, d.claimCode);
     if(d && d.claimedBy === uid && d.status === 'approved') return inviteDone(d.role);
     if(!d || d.status !== 'open' || msOf(d.expiresAt) <= Date.now()) return inviteDead();
-    if(_super || d.createdBy === uid){ forgetInvite(); return inviteView('own', 'ลิงก์นี้สำหรับส่งให้คนอื่น', ['close', 'ปิด']); }
+    if(_super){ forgetInvite(); return inviteView('own', 'ลิงก์นี้สำหรับส่งให้คนอื่น', ['close', 'ปิด']); }
+    if((ROLE_RANK[_role] || 0) >= ROLE_RANK[d.role]){ forgetInvite(); return inviteView('own', `คุณเป็น${ROLE_TH[_role]}อยู่แล้ว ไม่ต้องใช้ลิงก์นี้`, ['close', 'ปิด']); }
     const claims = await userClaims(_authUser);
     if(claims.lname === undefined) return inviteView('relogin', 'ต้องเข้าสู่ระบบใหม่อีกครั้งเพื่อส่งคำขอ', ['signout', 'ออกจากระบบแล้วเข้าใหม่']);
-    await ref.update({ status: 'claimed', claimedBy: uid, claimedAt: stamp(), claimName: claims.lname, claimPic: claims.lpic || '' });
-    inviteWait(ref);
+    if(!String(claims.lname).trim()) return noLineName();
+    if(send !== true) return inviteView('ready', `คำเชิญให้เป็น <b>${ROLE_TH[d.role] || ''}</b><br>ส่งคำขอในชื่อ <b>${escHtml(claims.lname)}</b>`, ['send', 'ส่งคำขอ']);
+    const claimCode = newClaimCode();
+    await ref.update({ status: 'claimed', claimedBy: uid, claimedAt: stamp(), claimName: claims.lname, claimPic: claims.lpic || '', claimCode });
+    inviteWait(ref, claimCode);
   }catch(e){
     console.warn('[invite]', e && e.code);
     if(e && e.code === 'permission-denied') inviteDead();

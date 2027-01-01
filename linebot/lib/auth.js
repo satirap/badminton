@@ -11,8 +11,16 @@ const PICTURE_PREFIX = 'https://profile.line-scdn.net/';   // host เดีย�
 
 /** ชื่อ/รูปจาก ID token ที่ LINE ยืนยันแล้ว → claim ใน custom token (rules ใช้ตรวจคำขอเข้าทีม · พิมพ์เองไม่ได้)
  *  ตัดชื่อที่ 60 ตัวอักษร · รูปต้องเป็น https จาก profile.line-scdn.net และไม่ยาวเกิน (claim รวมจำกัด ~1000 ไบต์) */
+// อักขระควบคุม/กลับทิศข้อความ/ความกว้างศูนย์ ที่ใช้ปลอมชื่อบนจอได้ (คง U+200D ไว้ ให้อีโมจิประกอบไม่แตก)
+const NAME_JUNK = /[\p{Cc}\u061C\u180E\u200B\u200C\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/gu;
+function cleanName(v){
+  let n = '';
+  if(typeof v === 'string') for(const ch of v.replace(NAME_JUNK, '').trim()){ if(n.length + ch.length > 60) break; n += ch; }   // rules นับอีโมจิเป็น 2
+  n = n.trim();
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(n) ? n : '';   // ต้องมีตัวที่มองเห็นอย่างน้อย 1 ตัว
+}
 function profileClaims(c){
-  const lname = typeof c.name === 'string' ? Array.from(c.name).slice(0, 60).join('') : '';
+  const lname = cleanName(c.name);
   const pic = c.picture;
   const lpic = typeof pic === 'string' && pic.length <= 500 && pic.startsWith(PICTURE_PREFIX) ? pic : '';
   return { lname, lpic };

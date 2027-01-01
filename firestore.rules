@@ -121,7 +121,7 @@ service cloud.firestore {
       function viaInvite(d) {
         return d.inviteId is string && invAfter(d.inviteId).status == 'approved'
           && invAfter(d.inviteId).claimedBy == uid && invAfter(d.inviteId).role == d.role
-          && invAfter(d.inviteId).approvedBy == request.auth.uid && invAfter(d.inviteId).approvedAt == request.time;
+          && invAfter(d.inviteId).approvedAt == request.time;   // อนุมัติใน batch นี้เอง (rules ของ staff_invites บังคับว่าเป็น super)
       }
       allow create: if isSuper() && uid != request.auth.uid && lineUid(uid)
         && request.resource.data.keys().hasOnly(['role','label','grantedBy','grantedAt','prevRole','logId','inviteId'])
@@ -139,6 +139,9 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /role_log/{lid} {
+      function oldStaff(u) {   // สถานะก่อน batch นี้
+        return exists(/databases/$(database)/documents/app_admins/$(u)) ? get(/databases/$(database)/documents/app_admins/$(u)).data : {};
+      }
       allow read: if isSuper();
       allow create: if isSuper()
         && request.resource.data.keys().hasOnly(['target','role','prevRole','by','at','targetName','inviteId'])
@@ -146,42 +149,51 @@ service cloud.firestore {
         && request.resource.data.target != request.auth.uid && lineUid(request.resource.data.target)
         && request.resource.data.role in ['admin','cashier','member']
         && request.resource.data.targetName is string && request.resource.data.targetName.size() <= 60
-        && getAfter(/databases/$(database)/documents/app_admins/$(request.resource.data.target)).data.logId == lid;
+        && getAfter(/databases/$(database)/documents/app_admins/$(request.resource.data.target)).data.logId == lid
+        && request.resource.data.prevRole == oldStaff(request.resource.data.target).get('role', '')
+        && (('inviteId' in request.resource.data)
+              // ให้สิทธิ์ผ่านลิงก์: รหัสต้องเป็นอันเดียวกับที่ใช้ให้สิทธิ์ และชื่อต้องเป็นชื่อในคำขอ
+              ? request.resource.data.inviteId == getAfter(/databases/$(database)/documents/app_admins/$(request.resource.data.target)).data.inviteId
+                && request.resource.data.targetName == invAfter(request.resource.data.inviteId).claimName
+              // เปลี่ยน/ยกเลิกสิทธิ์: ชื่อต้องเป็นป้ายชื่อเดิม (ป้ายยาวเกิน 60 ที่ตั้งเองใน console = ตัดได้)
+              : oldStaff(request.resource.data.target).get('label', '').size() > 60
+                || request.resource.data.targetName == oldStaff(request.resource.data.target).get('label', ''));
       allow update, delete: if false;
     }
     // ลิงก์เชิญ: id = รหัสสุ่ม 20 ตัว (ไม่ list ได้นอกจาก super) · ใช้ได้ครั้งเดียว · หมดอายุ 24 ชม. · ตัวลิงก์ไม่ให้สิทธิ์อะไรเลย
     match /staff_invites/{code} {
       allow get:  if isSuper() || (signedIn() && (resource == null || resource.data.status == 'open' || resource.data.get('claimedBy', '') == request.auth.uid));
       allow list: if isSuper();
-      allow create: if isSuper() && code.size() >= 20 && code.size() <= 40
-        && request.resource.data.keys().hasOnly(['role','status','createdBy','createdAt','expiresAt'])
+      allow create: if isSuper() && code.matches('^[A-Za-z0-9]{20,40}$')   // เว็บใช้ auto-id สุ่ม 20 ตัว (rules ตรวจความสุ่มไม่ได้)
+        && request.resource.data.keys().hasOnly(['role','status','createdAt','expiresAt'])   // ไม่เก็บ uid เจ้าของ: คนถือลิงก์อ่านได้
         && request.resource.data.role in ['admin','cashier'] && request.resource.data.status == 'open'
-        && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+        && request.resource.data.createdAt == request.time
         && request.resource.data.expiresAt is timestamp   // เครื่องตั้ง now+24ชม. · เผื่อนาฬิกาเพี้ยน ±1 ชม.
         && request.resource.data.expiresAt > request.time + duration.value(23, 'h')
         && request.resource.data.expiresAt < request.time + duration.value(25, 'h');
       // รับลิงก์: คนที่ login LINE · ชื่อ/รูปมาจาก token ที่ /api/auth ตรวจกับ LINE แล้ว (พิมพ์เองไม่ได้)
       allow update: if signedIn() && lineUid(request.auth.uid)
         && resource.data.status == 'open' && request.time < resource.data.expiresAt
-        && request.auth.uid != resource.data.createdBy && !isSuper()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','claimedBy','claimedAt','claimName','claimPic'])
+        && !isSuper()   // คนสร้างลิงก์เป็น super เสมอ
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','claimedBy','claimedAt','claimName','claimPic','claimCode'])
+        && request.resource.data.claimCode is string && request.resource.data.claimCode.matches('^[0-9]{4}$')
         && request.resource.data.status == 'claimed' && request.resource.data.claimedBy == request.auth.uid
         && request.resource.data.claimedAt == request.time
         && request.resource.data.claimName == request.auth.token.get('lname', '')
+        && request.resource.data.claimName.trim().size() > 0
         && request.resource.data.claimPic == request.auth.token.get('lpic', '');
       // อนุมัติ: super คนอื่น (ไม่ใช่คนรับลิงก์) · ก่อนหมดอายุ · ต้องเขียน app_admins ของคนนั้นใน batch เดียวกัน
       allow update: if isSuper() && resource.data.status == 'claimed' && request.time < resource.data.expiresAt
         && resource.data.claimedBy != request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','approvedBy','approvedAt'])
-        && request.resource.data.status == 'approved'
-        && request.resource.data.approvedBy == request.auth.uid && request.resource.data.approvedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','approvedAt','approvedCode'])
+        && request.resource.data.status == 'approved' && request.resource.data.approvedAt == request.time
+        && request.resource.data.approvedCode == resource.data.claimCode   // เลข 4 หลักที่เจ้าของยืนยันว่าตรง
         && getAfter(/databases/$(database)/documents/app_admins/$(resource.data.claimedBy)).data.inviteId == code
         && getAfter(/databases/$(database)/documents/app_admins/$(resource.data.claimedBy)).data.role == resource.data.role;
       // ยกเลิก/ไม่ใช่คนนี้: super · เฉพาะที่ยังไม่อนุมัติ
       allow update: if isSuper() && resource.data.status in ['open','claimed']
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledBy','cancelledAt'])
-        && request.resource.data.status == 'cancelled'
-        && request.resource.data.cancelledBy == request.auth.uid && request.resource.data.cancelledAt == request.time;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledAt'])
+        && request.resource.data.status == 'cancelled' && request.resource.data.cancelledAt == request.time;
       allow delete: if false;
     }
     match /{document=**}       { allow read, write: if false; }
