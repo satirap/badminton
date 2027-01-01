@@ -27,8 +27,40 @@ service cloud.firestore {
         && request.resource.data.players is list
         && request.resource.data.players.size() == resource.data.players.size()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(
-             ['status', 'completedAt', 'date']);
+             ['status', 'completedAt', 'date', 'billing']);
       allow delete: if isAdmin();
+
+      // ประวัติรับเงิน (5.7.0): เพิ่มอย่างเดียว · uid ต้องตรงกับรายการ · แก้/ลบไม่ได้ · อ่านได้เฉพาะแอดมิน
+      match /ledger/{eid} {
+        function staff() { return role() == 'admin' || role() == 'cashier'; }
+        function payDoc(d) { return get(/databases/$(database)/documents/payment_sessions/$(id)/ledger/$('p_' + d.pid + '_' + string(d.k))); }
+        function okEntry(d) {
+          return d.keys().hasAll(['pid','name','op','method','amount','k','source','by','byRole','byLabel','at','tickedAt','seq'])
+            && d.keys().hasOnly(['pid','name','memberId','op','method','amount','k','source','slipId','by','byRole','byLabel','at','tickedAt','seq'])
+            && d.by == request.auth.uid && d.byRole == role()
+            && d.byLabel == staffDoc().data.get('label', '')
+            && d.at == request.time && d.tickedAt is timestamp
+            && d.seq is int && d.seq >= 0 && d.seq < 500
+            && d.pid is string && d.pid.size() > 0 && d.pid.size() <= 64
+            && d.name is string && d.name.size() <= 60
+            && d.op in ['pay', 'reverse'] && d.method in ['cash', 'transfer']
+            && d.amount is number && d.amount >= 0 && d.amount <= 100000
+            && d.k is int && d.k >= 0 && d.k <= 10000
+            && eid == (d.op == 'pay' ? 'p_' : 'r_') + d.pid + '_' + string(d.k)
+            && d.source in ['hand', 'slip', 'slip-auto', 'remove'] && (d.source == 'hand' || role() == 'admin')
+            && (!('memberId' in d) || (d.memberId is string && d.memberId.size() <= 40))
+            && (!('slipId' in d) || (d.slipId is string && d.slipId.size() <= 200));
+        }
+        function mirrors(d) {
+          return d.op == 'pay' ? d.k >= 1
+            : (d.k == 0 || (payDoc(d).data.pid == d.pid && payDoc(d).data.method == d.method && payDoc(d).data.amount == d.amount));
+        }
+        allow read: if isAdmin();
+        allow create: if staff() && okEntry(request.resource.data) && mirrors(request.resource.data)
+          && existsAfter(/databases/$(database)/documents/payment_sessions/$(id))
+          && (role() == 'admin' || getAfter(/databases/$(database)/documents/payment_sessions/$(id)).data.status == 'open');
+        allow update, delete: if false;
+      }
     }
     match /pool_state/{id}    { allow read, write: if isAdmin(); }
     match /shuttle_stock/{id} { allow read, write: if isAdmin(); }
@@ -45,6 +77,28 @@ service cloud.firestore {
     }
     match /slip_aliases/{id}   { allow read, create, update: if isAdmin(); allow delete: if false; }
     match /slip_reminders/{id} { allow read: if isAdmin(); allow write: if false; }
+    // สมาชิกประจำ (id ถาวร): แอดมินเท่านั้น · ไม่มีการลบ
+    match /members/{mid} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['displayName', 'aliases', 'note', 'createdAt', 'updatedAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0 && request.resource.data.displayName.size() <= 30
+        && request.resource.data.aliases is list && request.resource.data.aliases.size() <= 30
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 200));
+      allow delete: if false;
+    }
+    // ค่าตั้งต้นการคิดเงินของก๊วน: แอดมินเท่านั้น (สมาชิกเห็นราคาจาก snapshot ในรอบที่เปิดอยู่ ไม่ต้องอ่านเอกสารนี้)
+    match /app_settings/{sid} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && sid == 'billing'
+        && request.resource.data.keys().hasOnly(['mode', 'buffetPrice', 'buffetHours', 'updatedAt', 'updatedBy'])
+        && request.resource.data.mode in ['equal', 'buffet']
+        && request.resource.data.buffetPrice is int && request.resource.data.buffetPrice >= 0 && request.resource.data.buffetPrice <= 10000
+        && request.resource.data.buffetHours is number && request.resource.data.buffetHours >= 0 && request.resource.data.buffetHours <= 24
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
     match /app_admins/{uid}    { allow get: if signedIn() && request.auth.uid == uid; allow list, write: if false; }
     match /{document=**}       { allow read, write: if false; }
   }

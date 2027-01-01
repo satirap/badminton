@@ -251,6 +251,22 @@ export function payGroup(players, root){
   return players.filter(x => x && payRoot(players, x) === root);
 }
 
+/* ───────────────────────── ยอดที่ต้องจ่าย (คัดลอกจาก payment.html — keep in sync) ───────────────────────── */
+
+/** วิธีคิดเงินของรอบ (ไม่มี field = หารเท่า แบบเดิม) (keep in sync กับ payment.html) */
+export function sessionBilling(s){
+  const b = s && s.billing;
+  if(b && b.mode === 'buffet' && Number(b.price) > 0) return { mode: 'buffet', price: Math.round(Number(b.price)), hours: Number(b.hours) || 0 };
+  return { mode: 'equal' };
+}
+/** ยอดที่ผู้เล่น p ต้องจ่ายในรอบ s · รอบนี้ทุกคนเท่ากัน · รอบ 2 (คิดตามเกม) เปลี่ยนที่นี่ที่เดียว (keep in sync กับ payment.html) */
+export function amountOwed(s, p){
+  if(!s || !p) return 0;
+  const b = sessionBilling(s);
+  if(b.mode === 'buffet') return b.price;
+  return Number(s.perPerson) || 0;
+}
+
 /* ───────────────────────── Firestore REST ───────────────────────── */
 
 function fsBase(env){

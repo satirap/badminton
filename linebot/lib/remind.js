@@ -9,7 +9,7 @@
  * เวลาทั้งหมด Asia/Bangkok (+07:00 ไม่มี DST)
  */
 import {
-  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm, payRoot,
+  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm, payRoot, amountOwed,
   linePush, lineQuotaLeft, lineGroupCount, SLIP_COLLECTION,
 } from './core.js';
 
@@ -96,20 +96,32 @@ export function unpaidPlayers(s){
 /** คนค้างจ่ายจัดเป็นกลุ่มตามผู้รับผิดชอบ (payerId ชั้นเดียว) · ผู้จ่ายที่จ่ายของตัวเองแล้วแต่เพื่อนยังค้าง ก็ยังเป็นผู้ถูกเตือน
  *  → [{payer, payerPaid, names:[ชื่อคนค้างในกลุ่ม], count, amount}] · เอกสารเก่าไม่มี payerId = หนึ่งกลุ่มต่อหนึ่งคน */
 export function reminderGroups(s){
-  const ps = s.players || [], per = Number(s.perPerson) || 0, map = new Map();
+  return groupsRaw(s).map(g => shapeGroup(s, g));
+}
+
+function groupsRaw(s){
+  const ps = s.players || [], map = new Map();
   for(const p of unpaidPlayers(s)){
     const root = payRoot(ps, p);
     if(!map.has(root)) map.set(root, []);
     map.get(root).push(p);
   }
-  return [...map].map(([root, list]) => {
-    const names = list.map(p => String(p.name).trim());
-    return {
-      payer: String(root.name || '').trim() || names[0], payerPaid: !!(root.cash || root.transfer),
-      names, friends: list.filter(p => p !== root).map(p => String(p.name).trim()),   // แยกตามตัวบุคคล ไม่ใช่ตามชื่อ (ชื่อซ้ำได้)
-      count: names.length, amount: names.length * per,                               // amount = ยอดที่ยังค้างจริง (ผู้จ่ายที่จ่ายแล้วไม่นับ)
-    };
-  });
+  return [...map].map(([root, list]) => ({ root, list }));
+}
+
+function shapeGroup(s, { root, list }){
+  const names = list.map(p => String(p.name).trim());
+  return {
+    payer: String(root.name || '').trim() || names[0], payerPaid: !!(root.cash || root.transfer),
+    names, friends: list.filter(p => p !== root).map(p => String(p.name).trim()),   // แยกตามตัวบุคคล ไม่ใช่ตามชื่อ (ชื่อซ้ำได้)
+    count: names.length, amount: list.reduce((t, p) => t + amountOwed(s, p), 0),    // amount = ยอดที่ยังค้างจริง (ผู้จ่ายที่จ่ายแล้วไม่นับ)
+  };
+}
+
+/** ยอดเดียวกันของคนค้างทุกคน → ยอดนั้น · ไม่เท่ากัน → null */
+function uniformOwed(s){
+  const all = unpaidPlayers(s).map(p => amountOwed(s, p));
+  return all.length && all.every(x => x === all[0]) ? all[0] : null;
 }
 
 /** 1 วัน = 1 เอกสาร: เอาอันที่มีผู้เล่นมากสุด (เท่ากัน → updatedAt ล่าสุด) · ทิ้งอันที่ไม่มีผู้เล่น
@@ -126,7 +138,7 @@ export function pickSessions(docs){
   }
   return [...best.values()].map(({ id, data }) => ({
     id, date: data.date, dateDisplay: data.dateDisplay || data.date,
-    perPerson: Number(data.perPerson) || 0,
+    perPerson: Number(data.perPerson) || 0, billing: data.billing || null,
     players: data.players, playStart: data.playStart || '', playEnd: data.playEnd || '',
     multi: count.get(data.date) > 1,          // วันเดียวมีหลายเอกสาร → ไม่เดาว่าอันไหนจริง: ส่งเฉพาะเจ้าของ
   })).sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -147,12 +159,29 @@ export function pendingNames(slips, aliasDocs){
   return out;
 }
 
-export function planReminders({ sessions, pending, now, cfg }){
+/** สลิปรอตรวจแต่ละใบ → {ชื่อที่เคยจับคู่, memberId ที่เคยจับคู่, ชื่อ LINE} (กันคนชื่อซ้ำถูกข้ามแทนกัน) */
+export function pendingMatchers(slips, aliasDocs, aliasIds){
+  return slips.map(s => {
+    const k = slipKeys(s);
+    const key = (k.n && (aliasDocs.get(k.n) || []).length) ? k.n : k.u;
+    return { names: new Set((aliasDocs.get(key) || []).map(slipNorm).filter(Boolean)),
+             ids: new Set((aliasIds && aliasIds.get(key)) || []), line: slipNorm(s.lineName) };
+  });
+}
+export function personPending(p, matchers){
+  const n = slipNorm(p && p.name), id = p && p.memberId;
+  return matchers.some(m => (id && m.ids.has(id)) || (n && m.line === n)
+    || (n && m.names.has(n) && !(id && m.ids.size && !m.ids.has(id))));
+}
+
+export function planReminders({ sessions, pending, matchers, now, cfg }){
   const items = [];
   for(const s of sessions){
     const due = stageDue(s, cfg);
     // กลุ่มที่มีใครสักคน (หรือผู้จ่าย) ส่งสลิปรอแอดมินอยู่ → ไม่ตามทั้งกลุ่ม
-    const groups = reminderGroups(s).filter(g => ![g.payer, ...g.names].some(n => pending.has(slipNorm(n))));
+    const groups = matchers
+      ? groupsRaw(s).filter(g => ![g.root, ...g.list].some(p => personPending(p, matchers))).map(g => shapeGroup(s, g))
+      : reminderGroups(s).filter(g => ![g.payer, ...g.names].some(n => pending.has(slipNorm(n))));
     if(!groups.length) continue;
     const count = groups.reduce((t, g) => t + g.count, 0);
     for(const stage of ALL_STAGES){
@@ -164,7 +193,7 @@ export function planReminders({ sessions, pending, now, cfg }){
       if(isGroup && inQuiet(now)) continue;                    // ไม่ push เข้ากลุ่ม 22:00-08:00 เด็ดขาด (รอบถัดไปหลัง 08:00 ส่งแทน)
       const end = due[stage] + cfg.lateMaxMin * 60000 + (isGroup ? quietOverlapMs(due[stage], cfg.lateMaxMin * 60000) : 0);
       if(!(due[stage] <= now && now < end)) continue;
-      items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: s.perPerson, groups, count });
+      items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: uniformOwed(s) ?? 0, groups, count });
     }
   }
   return items;
@@ -229,17 +258,18 @@ export async function runReminders(env, deps){
     limit: 100,
   });
   const slips = slipDocs.map(d => d.data);
-  const aliasDocs = new Map();
+  const aliasDocs = new Map(), aliasIds = new Map();
   for(const s of slips){
     const k = slipKeys(s);
     for(const key of [k.n, k.u].filter(Boolean)){
       if(aliasDocs.has(key)) continue;
       const doc = await fsGet(env, fetchFn, `slip_aliases/${encodeURIComponent(key)}`);
       aliasDocs.set(key, doc && Array.isArray(doc.data.names) ? doc.data.names : []);
+      aliasIds.set(key, doc && Array.isArray(doc.data.memberIds) ? doc.data.memberIds : []);
     }
   }
 
-  const items = planReminders({ sessions, pending: pendingNames(slips, aliasDocs), now, cfg });
+  const items = planReminders({ sessions, matchers: pendingMatchers(slips, aliasDocs, aliasIds), now, cfg });
   const sent = [];
   let quota;                                              // undefined = ยังไม่ถาม
   for(const item of items){

@@ -8,6 +8,7 @@
  *   __FAKE_ERRORS    { collection: 'permission-denied' }  → onSnapshot ของ collection นั้น error
  * ทุกการอ่านอยู่ที่ window.__reads · การเรียก auth นับที่ window.__authCalls
  * ทุกการเขียนถูกบันทึกที่ window.__writes = [{op, path, data}] (op: set|update|add|delete|tx.update|tx.set)
+ * batch: ลง log ทีละรายการพร้อม batch: <n> · path ของ subcollection = 'payment_sessions/<id>/ledger/<eid>' (seed ใช้ key 'payment_sessions/<id>/ledger')
  */
 (function(){
   if(window.firebase && window.firebase.__fake) return;
@@ -17,7 +18,12 @@
   window.__reads = [];
   window.__authCalls = { custom: 0, signOut: 0 };
   const denied = () => Object.assign(new Error('permission-denied'), { code: 'permission-denied' });
-  const checkWrite = cname => { if((window.__FAKE_DENY_WRITES || []).includes(cname)) throw denied(); };
+  // deny ได้ทั้ง path เต็มของ collection, ช่วงแรก หรือช่วงสุดท้าย (เช่น 'payment_sessions' ครอบ ledger ด้วย)
+  const checkWrite = cname => {
+    const deny = window.__FAKE_DENY_WRITES || [], seg = cname.split('/');
+    if([cname, seg[0], seg[seg.length - 1]].some(x => deny.includes(x))) throw denied();
+  };
+  let batchNo = 0;
   const read = (kind, path, extra) => window.__reads.push({ kind, path, ...(extra || {}) });
   let autoId = 0;
 
@@ -49,6 +55,7 @@
     if(Array.isArray(v)) return v.map(logShape);
     if(isObj(v)){
       if(v.__fv === 'arrayUnion') return { __arrayUnion: logShape(v.values) };
+      if(v.__fv === 'serverTimestamp') return { __serverTs: true };
       const o = {}; for(const k of Object.keys(v)) o[k] = logShape(v[k]); return o;
     }
     return v;
@@ -60,6 +67,7 @@
     for(const [id, d] of Object.entries(docs)) col(c).set(id, plainIn(d));
 
   const applyValue = (old, v) => {
+    if(isObj(v) && v.__fv === 'serverTimestamp') return new Date();
     if(isObj(v) && v.__fv === 'arrayUnion'){
       const base = Array.isArray(old) ? old.slice() : [];
       v.values.forEach(x => { if(!base.some(y => JSON.stringify(y) === JSON.stringify(x))) base.push(x); });
@@ -121,6 +129,7 @@
     const path = `${cname}/${id}`;
     return {
       id, path, parent: { id: cname },
+      collection: sub => collectionRef(`${path}/${sub}`),
       get: async () => { read('get', path); if((window.__FAKE_DENY_GET || []).includes(path)) throw denied(); return snapDoc(cname, id); },
       set: async (data, opts) => {
         checkWrite(cname);
@@ -136,34 +145,51 @@
       onSnapshot: (next, error) => { read('listen', path); return subscribe(cname, () => snapDoc(cname, id), next, error); },
     };
   }
+  // ledger เป็น create-only เหมือน rules: set ทับเอกสารเดิม = ปฏิเสธ
+  const checkCreateOnly = ref => { const [c, id] = splitPath(ref.path); if(c.endsWith('/ledger') && col(c).has(id)) throw denied(); };
+  /** เขียนเป็นชุดแบบ atomic (ตรวจทุกอย่างก่อน แล้วค่อยลงจริง) · ใช้ทั้ง batch และ transaction */
+  function applyAll(pending, prefix, extra){
+    for(const [op, ref] of pending){
+      const [c, id] = splitPath(ref.path);
+      checkWrite(c);
+      if(op === 'update' && !col(c).has(id)) throw Object.assign(new Error('not-found'), { code: 'not-found' });
+      if(op === 'set') checkCreateOnly(ref);
+    }
+    for(const [op, ref, data, opts] of pending){
+      const [c, id] = splitPath(ref.path);
+      const merge = !!(opts && opts.merge);
+      col(c).set(id, mergeInto(op === 'update' || merge ? (col(c).get(id) || {}) : {}, data));
+      log(prefix + op, ref.path, data, extra(merge));
+    }
+  }
   const splitPath = p => { const i = p.lastIndexOf('/'); return [p.slice(0, i), p.slice(i + 1)]; };
 
   const firestore = () => ({
     collection: collectionRef,
     doc: p => { const [c, id] = splitPath(p); return docRef(c, id); },
+    batch: () => {
+      const pending = [];
+      return {
+        set: (ref, data, opts) => { pending.push(['set', ref, data, opts]); },
+        update: (ref, data) => { pending.push(['update', ref, data]); },
+        commit: async () => { const n = ++batchNo; applyAll(pending, '', merge => ({ merge, batch: n })); notify(); },
+      };
+    },
     runTransaction: async fn => {
       const pending = [];
       const tx = {
         get: async ref => { const [c, id] = splitPath(ref.path); return snapDoc(c, id); },
-        update: (ref, data) => { checkWrite(ref.parent.id); pending.push(['update', ref, data]); },
-        set: (ref, data, opts) => { checkWrite(ref.parent.id); pending.push(['set', ref, data, opts]); },
+        update: (ref, data) => { pending.push(['update', ref, data]); },
+        set: (ref, data, opts) => { pending.push(['set', ref, data, opts]); },
       };
       const out = await fn(tx);
-      for(const [op, ref, data, opts] of pending){
-        const [c, id] = splitPath(ref.path);
-        if(op === 'update'){
-          if(!col(c).has(id)) throw Object.assign(new Error('not-found'), { code: 'not-found' });
-          col(c).set(id, mergeInto(col(c).get(id), data)); log('tx.update', ref.path, data);
-        } else {
-          const cur = opts && opts.merge ? (col(c).get(id) || {}) : {};
-          col(c).set(id, mergeInto(cur, data)); log('tx.set', ref.path, data);
-        }
-      }
+      applyAll(pending, 'tx.', () => ({}));
       notify();
       return out;
     },
   });
-  firestore.FieldValue = { arrayUnion: (...values) => ({ __fv: 'arrayUnion', values: values.map(plainIn) }) };
+  firestore.FieldValue = { arrayUnion: (...values) => ({ __fv: 'arrayUnion', values: values.map(plainIn) }),
+    serverTimestamp: () => ({ __fv: 'serverTimestamp' }) };
   firestore.Timestamp = { fromDate: d => new Ts(d.getTime()), now: () => new Ts(Date.now()) };
 
   let fireUser = window.__FAKE_USER || null;
