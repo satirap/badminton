@@ -222,11 +222,14 @@ export function slipKeys(s){
   return keys;
 }
 
-/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกใช้เมื่อยาว ≥ 2 และต่างจากชื่อเต็ม (keep in sync กับ payment.html) */
+/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกช่วย "เดา" เมื่อโพสต์ลงชื่อมีคำต่อท้าย เช่น "ต้น อยากตีต้องได้ตี"
+ *  คำแรกใช้เมื่อยาว ≥ 2 ต่างจากชื่อเต็ม และไม่ใช่คำนำหน้า (พี่/น้อง/คุณ ...) · ใช้เป็นข้อเสนอเท่านั้น ห้ามติ๊กอัตโนมัติ
+ *  (keep in sync กับ payment.html) */
 export function slipNameKeys(name){
   const full = slipNorm(name);
   const first = slipNorm(String(name || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/\s+/)[0]);
-  return [full, first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
+  const titles = ['พี่', 'น้อง', 'เจ๊', 'เฮีย', 'ป้า', 'ลุง', 'น้า', 'อา', 'คุณ', 'แม่', 'พ่อ'];
+  return [full, titles.includes(first) ? '' : first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
 }
 
 /* ───────────────────────── Firestore REST ───────────────────────── */

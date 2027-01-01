@@ -42,9 +42,9 @@ test('stageDue: g1/g2/admin and fallback to REMIND_DEFAULT_END', () => {
   assert.equal(d.g2, bkkMs('2027-01-05', '09:00'));
   assert.equal(d.admin, bkkMs('2027-01-05', '12:00'));
   const d2 = stageDue(SESS({ playEnd: '', playStart: '' }), cfg);
-  assert.equal(d2.g1, bkkMs('2027-01-04', '22:00') + 120 * 60000);   // 22:00 + 120 min
-  const d3 = stageDue(SESS({ playEnd: '' }), remindConfig({ REMIND_DEFAULT_END: '20:30' }));
-  assert.equal(d3.g1, bkkMs('2027-01-04', '22:30'));
+  assert.equal(d2.g1, bkkMs('2027-01-05', '08:00'));   // 22:00 + 120 min = 00:00 → ช่วงเงียบ เลื่อนเป็น 08:00
+  const d3 = stageDue(SESS({ playEnd: '' }), remindConfig({ REMIND_DEFAULT_END: '18:30' }));
+  assert.equal(d3.g1, bkkMs('2027-01-04', '20:30'));
   const over = stageDue(SESS({ playStart: '22:00', playEnd: '00:30' }), cfg);        // ข้ามเที่ยงคืน
   assert.equal(over.g1, bkkMs('2027-01-05', '00:30') + 120 * 60000);
 });
@@ -178,4 +178,80 @@ test('Firestore failure -> 500 failed, no detail leaked', async () => {
   const out = await handleRemindRequest({ secret: 'sec' }, ENV, { fetchFn: f, now: NOW });
   assert.equal(out.status, 500);
   assert.ok(!JSON.stringify(out.body).includes('ฟ้าใส'));
+});
+
+const doc = (id, date, players) => sessionDoc(id, { date, dateDisplay: date, perPerson: 120, playEnd: '13:00', playStart: '11:00', players });
+
+/* ════════ Fix round (QA findings) — ชื่อสมมุติทั้งหมด ════════ */
+function state0(used = 0){ return { claimed: new Set(), pushes: [], used, failGroup: 0 }; }
+function fixRoutes(state){
+  return [
+    ['POST', /documents:runQuery/, req => ({ json: JSON.parse(req.body).structuredQuery.from[0].collectionId === 'payment_sessions' ? state.sessions : [] })],
+    ['POST', /slip_reminders\?documentId=/, req => { const id = decodeURIComponent(req.url.match(/documentId=([^&]+)/)[1]);
+      if(state.claimed.has(id)) return { status: 409, json: {} }; state.claimed.add(id); return { json: {} }; }],
+    ['PATCH', /slip_reminders\//, () => ({ json: {} })],
+    ['GET', /bot\/message\/quota$/, () => ({ json: { type: 'limited', value: 100 } })],
+    ['GET', /bot\/message\/quota\/consumption/, () => ({ json: { totalUsage: state.used } })],
+    ['GET', /group\/Gtest\/members\/count/, () => ({ json: { count: 30 } })],
+    ['POST', /bot\/message\/push/, req => { const b = JSON.parse(req.body);
+      if(b.to === 'Gtest' && state.failGroup){ state.failGroup--; return { status: 429, json: {} }; }
+      state.pushes.push({ to: b.to, text: b.messages[0].text }); if(b.to === 'Gtest') state.used += 30; return { json: {} }; }],
+  ];
+}
+const grp = st => st.pushes.filter(p => p.to === 'Gtest');
+
+test('FIX1 pendingNames: title first-word (พี่) never suppresses other "พี่ ..." players', () => {
+  const pend = pendingNames([{ senderName: 'ก ข', sendingBank: '004', lineUserId: '', lineName: '' }], new Map([['n_004_กข', ['พี่ ต้น', 'พี่']]]));
+  const sessions = pickSessions([{ id: 'S', data: { date: '2027-01-04', dateDisplay: 'x', perPerson: 120, playEnd: '13:00', playStart: '11:00',
+    players: [P('พี่ หน่อย'), P('พี่ เอ'), P('พี่ ต้น'), P('โอ๊ต')] } }]);
+  const items = planReminders({ sessions, pending: pend, now: bkkMs('2027-01-04', '15:10'), cfg: remindConfig(ENV) });
+  assert.deepEqual(items[0].names, ['พี่ หน่อย', 'พี่ เอ', 'โอ๊ต']);      // เฉพาะชื่อเต็มที่ตรงเท่านั้นที่ถูกตัด
+});
+
+test('FIX7 claim doc is keyed by date+stage: a different doc id for the same date does not resend', async () => {
+  const st = state0(); const now = bkkMs('2027-01-04', '15:10');
+  st.sessions = [doc('A', '2027-01-04', [P('ฟ้าใส'), P('โอ๊ต')])];
+  await runReminders({ ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: fakeFetch(fixRoutes(st)), now });
+  st.sessions = [doc('B', '2027-01-04', [P('ฟ้าใส'), P('โอ๊ต'), P('ปลาทู')])];      // doc ใหม่ (id ต่าง) ของวันเดียวกัน
+  const out = await runReminders({ ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: fakeFetch(fixRoutes(st)), now: now + 30 * 60000 });
+  assert.equal(grp(st).length, 1, 'group reminded once');
+  assert.equal(out.sent[0].result, 'exists');
+  assert.deepEqual([...st.claimed], ['2027-01-04_g1']);
+});
+
+test('FIX7b two docs with players on one date -> group stages skipped, admin DM only', async () => {
+  const st = state0(); const now = bkkMs('2027-01-05', '12:10');
+  st.sessions = [doc('A', '2027-01-04', [P('ฟ้าใส'), P('โอ๊ต')]), doc('B', '2027-01-04', [P('ฟ้าใส')])];
+  const out = await runReminders({ ...ENV, REMIND_STAGES: 'g1,g2,admin' }, { fetchFn: fakeFetch(fixRoutes(st)), now });
+  assert.equal(grp(st).length, 0);
+  assert.equal(st.pushes.filter(p => p.to === 'Uadmin').length, 1);
+  assert.deepEqual(out.sent.map(s => s.stage), ['admin']);
+});
+
+test('FIX8 quota is decremented within a run: second group push falls back to the admin', async () => {
+  const st = state0(60);                                    // เหลือ 40 · กลุ่ม 30 คน → ส่งกลุ่มได้ 1 ครั้ง
+  const now = bkkMs('2027-01-04', '20:10');
+  st.sessions = [doc('A', '2027-01-03', [P('ฟ้าใส')]), doc('B', '2027-01-04', [P('โอ๊ต')])];
+  const out = await runReminders({ ...ENV, REMIND_STAGES: 'g1', REMIND_LATE_MAX_MIN: '2000' }, { fetchFn: fakeFetch(fixRoutes(st)), now });
+  assert.equal(grp(st).length, 1);
+  assert.deepEqual(out.sent.map(s => s.result).sort(), ['fallback-admin', 'sent']);
+  assert.match(st.pushes.find(p => p.to === 'Uadmin').text, /คัดลอกข้อความนี้ไปส่งเอง/);
+});
+
+test('FIX8b LINE 429 on the group push -> owner gets the forward text (result fallback-admin)', async () => {
+  const st = state0(); st.failGroup = 1; const now = bkkMs('2027-01-04', '15:10');
+  st.sessions = [doc('A', '2027-01-04', [P('ฟ้าใส')])];
+  const out = await runReminders({ ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: fakeFetch(fixRoutes(st)), now });
+  assert.equal(out.sent[0].result, 'fallback-admin');
+  assert.equal(grp(st).length, 0);
+  assert.match(st.pushes.find(p => p.to === 'Uadmin').text, /ค่าตีคนละ 120 บาท/);
+});
+
+test('FIX9 no play end in the post: group push never falls in 22:00-08:00 Bangkok (deferred to 08:00)', () => {
+  const cfg = remindConfig({});
+  const bk = ms => new Date(ms + 7 * 3600e3).toISOString().slice(0, 16);
+  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '', playStart: '' }, cfg).g1), '2027-01-05T08:00');
+  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '', playStart: '' }, remindConfig({ REMIND_DEFAULT_END: '18:00' })).g1), '2027-01-04T20:00');
+  // มี ⏰ ในโพสต์ → ตามเวลาจริง (ไม่เลื่อน)
+  assert.equal(bk(stageDue({ date: '2027-01-04', playEnd: '23:00', playStart: '20:00' }, cfg).g1), '2027-01-05T01:00');
 });

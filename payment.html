@@ -1806,7 +1806,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.5.0 · build 2027-01-01 05:59 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.5.0 · build 2027-01-01 06:13 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2394,7 +2394,7 @@ function thaiDateShort(isoStr){
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
 const APP_VERSION = '5.5.0';
-const APP_BUILD = '2027-01-01 05:59';
+const APP_BUILD = '2027-01-01 06:13';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -4126,6 +4126,13 @@ function refreshAutoOverride(){
   }
   inp.placeholder = needHeadcount ? '⚠️ ใส่จำนวนคนก่อน' : '0';
 
+  if(session?.billFinalAt && session.priceOverride > 0){
+    // บิลล็อกอยู่: ใช้ราคาที่ล็อก (ช่องว่าง/ค่าเพี้ยน → คืนค่าที่ล็อกในช่อง)
+    const v = getNumInput('price-override');
+    if(v > 0) session.priceOverride = v; else inp.value = String(session.priceOverride);
+    session.priceOverrideManual = true;
+    return;
+  }
   if(session?.priceOverrideManual && getNumInput('price-override') > 0){
     session.priceOverride = getNumInput('price-override');
     return;   // admin พิมพ์ราคาเอง → ไม่ทับ
@@ -4213,6 +4220,7 @@ const SLIP_COL = 'slip_payments';
 const SLIP_ALIAS_COL = 'slip_aliases';
 const SLIP_LOOKBACK_DAYS = 60;          // รอบที่เก่ากว่านี้ไม่เสนอให้จับคู่
 const SLIP_PREPAY_MS = 24 * 3600e3;     // สลิปจ่ายล่วงหน้าได้ไม่เกิน 1 วันก่อนวันของรอบ
+const SLIP_AUTO_MAX_AGE_MS = 3 * 24 * 3600e3;   // ติ๊กอัตโนมัติเฉพาะรอบที่ยังเปิด หรือเพิ่งจบไม่เกิน 3 วัน (รอบเก่ากว่านี้ให้เลือกเอง)
 const SLIP_BANKS = {'002':'BBL','004':'KBANK','006':'KTB','011':'TTB','014':'SCB','022':'CIMB','024':'UOB',
   '025':'BAY','030':'GSB','033':'GHB','034':'BAAC','067':'TISCO','069':'KKP','073':'LHB'};
 
@@ -4244,15 +4252,16 @@ function slipKeys(s){
   return keys;
 }
 
-/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — ทนต่อคำต่อท้ายในโพสต์ลงชื่อ เช่น "ต้น อยากตีต้องได้ตี"
- *  (คำแรกใช้เมื่อยาว ≥ 2 และต่างจากชื่อเต็ม · keep in sync กับ linebot/lib/core.js) */
+/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกช่วย "เดา" เมื่อโพสต์ลงชื่อมีคำต่อท้าย เช่น "ต้น อยากตีต้องได้ตี"
+ *  คำแรกใช้เมื่อยาว ≥ 2 ต่างจากชื่อเต็ม และไม่ใช่คำนำหน้า (พี่/น้อง/คุณ ...) · ใช้เป็นข้อเสนอเท่านั้น ห้ามติ๊กอัตโนมัติ
+ *  (keep in sync กับ linebot/lib/core.js) */
 function slipNameKeys(name){
   const full = slipNorm(name);
   const first = slipNorm(String(name || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/\s+/)[0]);
-  return [full, first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
+  const titles = ['พี่', 'น้อง', 'เจ๊', 'เฮีย', 'ป้า', 'ลุง', 'น้า', 'อา', 'คุณ', 'แม่', 'พ่อ'];
+  return [full, titles.includes(first) ? '' : first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
 }
 const slipNameMatches = (known, p) => slipNameKeys(p.name).some(k => known.has(k));
-const slipFirstWord = n => String(n || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/\s+/)[0];
 
 function slipKnownNames(s){
   const k = slipKeys(s);
@@ -4281,15 +4290,17 @@ function slipCandidates(){
   if(session && session.players && session.players.length){
     out.push({ sid: curId, isCurrent: true, date: session.date, dateDisplay: session.dateDisplay,
       status: session.status, per: getEffectivePrice(),
-      players: session.players,
+      players: session.players, completedMs: session.completedAt ? Date.parse(session.completedAt) : 0,
       unpaid: session.players.filter(p => !p.cash && !p.transfer),
       cashTotal: session.players.filter(p => p.cash).length * getEffectivePrice() });
   }
   for(const c of _slipSessions.values()){
     if(c.id === curId) continue;          // ชุดในเครื่องชนะเสมอ
+    // ผู้เล่นที่ไม่มี id (เอกสารเก่ามาก) จับคู่อย่างปลอดภัยไม่ได้ → ไม่เสนอ
+    const withId = c.players.filter(p => p && p.id);
     out.push({ sid: c.id, isCurrent: false, date: c.date, dateDisplay: c.dateDisplay, status: c.status,
-      per: c.perPerson, players: c.players.filter(p => p),
-      unpaid: c.players.filter(p => p && !p.cash && !p.transfer), cashTotal: c.cashCount * c.perPerson });
+      per: c.perPerson, players: withId, completedMs: c.completedMs || 0,
+      unpaid: withId.filter(p => !p.cash && !p.transfer), cashTotal: c.cashCount * c.perPerson });
   }
   return out;
 }
@@ -4312,6 +4323,7 @@ function slipAnalyze(s){
     const ratio = (amt !== null && per > 0) ? amt / per : null;
     return (ratio !== null && ratio >= 1 && Math.abs(ratio - Math.round(ratio)) < 1e-9) ? Math.round(ratio) : null;
   };
+  const strong = p => known.has(slipNorm(p.name));          // ชื่อเต็มตรงที่เคยจำ → ติ๊กอัตโนมัติได้ · คำแรกอย่างเดียว = ข้อเสนอ
   let cands = eligible.filter(c => c.unpaid.length).map(c => ({
     c, n: nOf(c.per), suggest: c.unpaid.filter(p => slipNameMatches(known, p)) }));
   let how = cands.some(x => x.suggest.length) ? 'alias' : '';
@@ -4332,7 +4344,10 @@ function slipAnalyze(s){
   let autoTarget = null;
   if(matches.length === 1){
     const t = cands.find(x => x.c.sid === matches[0].sid).c;
-    if(_slipAliasesLoaded && _slipSessionsLoaded && how === 'alias' && t.per > 0 && amt === t.per
+    const tp = t.unpaid.find(p => p.id === matches[0].pid);
+    const slipMs = (slipTime(s) || new Date()).getTime();
+    const young = t.status !== 'complete' || (slipMs - (t.completedMs || sessionStartMs(t.date))) < SLIP_AUTO_MAX_AGE_MS;
+    if(young && strong(tp) && _slipAliasesLoaded && _slipSessionsLoaded && how === 'alias' && t.per > 0 && amt === t.per
        && s.verified === true && s.receiverOk !== false && !s.providerDup && !cashCollector
        && (!t.isCurrent || !!(session.id || editingId))){
       autoTarget = { sid: t.sid, pid: matches[0].pid };
@@ -4354,6 +4369,7 @@ async function slipLoadSessions(force){
     const d = doc.data();
     m.set(doc.id, { id: doc.id, date: d.date, dateDisplay: d.dateDisplay || d.date,
       status: d.status || 'open', perPerson: Number(d.perPerson) || 0,
+      completedMs: (d.completedAt && d.completedAt.toMillis) ? d.completedAt.toMillis() : 0,
       players: Array.isArray(d.players) ? d.players : [], cashCount: Number(d.cashCount) || 0 });
   });
   _slipSessions = m; _slipSessionsLoaded = true;
@@ -4437,7 +4453,15 @@ async function slipRunAuto(){
  *  (players, transferCount, paidCount, transferAmount, updatedAt, lastWriterId) — ไม่แตะ pool
  *  ความเสี่ยงที่ทราบ: ถ้าเครื่องอื่นเปิดรอบเก่านั้นในโหมดแก้ไข จะได้รับผ่าน onSnapshot (lastWriterId ต่างกัน)
  *  แต่ถ้าเครื่องนั้นเขียนทับภายใน ~1 วินาที อาจทับการติ๊กได้ — หายาก และเป็นโมเดลหลายเครื่องแบบเดิมของแอป */
-async function slipApply(s, picks, isAuto){
+let _slipApplyChain = Promise.resolve();
+/** ทำทีละใบเท่านั้น: ใบที่สองเห็นการติ๊กของใบแรกแล้ว (ไม่ติ๊กคนเดิมซ้ำสองใบ) */
+function slipApply(s, picks, isAuto){
+  const run = _slipApplyChain.then(() => slipApplyNow(s, picks, isAuto));
+  _slipApplyChain = run.catch(() => {});
+  return run;
+}
+
+async function slipApplyNow(s, picks, isAuto){
   if(_slipBusy.has(s.id)) return false;
   const curId = slipCurId();
   const cur = picks.filter(x => x.sid === curId);
@@ -4461,6 +4485,14 @@ async function slipApply(s, picks, isAuto){
       const slipSnap = await tx.get(ref);
       if(!slipSnap.exists || slipSnap.data().status !== 'new') throw new Error('slip-taken');
       // Firestore: อ่านให้ครบก่อนเขียน
+      // รอบปัจจุบัน: เช็กสำเนาใน cloud ด้วย — ถ้าอีกเครื่องติ๊กคนนี้ไปแล้ว ไม่ติ๊กซ้ำ (แจ้งให้เลือกใหม่)
+      if(cur.length && curId !== '__local'){
+        const csnap = await tx.get(db.collection('payment_sessions').doc(curId));
+        if(csnap.exists){
+          const cl = Array.isArray(csnap.data().players) ? csnap.data().players : [];
+          if(cur.some(x => { const p = cl.find(q => q && q.id === x.pid); return p && (p.cash || p.transfer); })) throw new Error('players-changed');
+        }
+      }
       const reads = [];
       for(const [sid, pids] of bySid){
         const sref = db.collection('payment_sessions').doc(sid);
@@ -4470,9 +4502,9 @@ async function slipApply(s, picks, isAuto){
         if(!r.snap.exists) throw new Error('players-changed');
         const d = r.snap.data();
         const list = Array.isArray(d.players) ? d.players : [];
-        const found = r.pids.map(pid => list.find(p => p && p.id === pid));
+        const found = r.pids.map(pid => list.find(p => p && p.id && p.id === pid));
         if(found.some(p => !p || p.cash || p.transfer)) throw new Error('players-changed');
-        const players = list.map(p => (p && r.pids.includes(p.id)) ? { ...p, transfer: true, cash: false, slipRef: s.id } : p);
+        const players = list.map(p => (p && p.id && r.pids.includes(p.id)) ? { ...p, transfer: true, cash: false, slipRef: s.id } : p);
         const transferCount = players.filter(p => p && p.transfer).length;
         const paidCount = transferCount + players.filter(p => p && p.cash).length;
         const upd = { players, transferCount, paidCount,
@@ -4528,14 +4560,10 @@ async function slipApply(s, picks, isAuto){
   }
 }
 
-/** จำว่าผู้โอนคนนี้จ่ายให้ชื่อไหน (arrayUnion — เพิ่มอย่างเดียว ไม่ทับของเดิม) · เก็บทั้งชื่อเต็มและคำแรก */
+/** จำว่าผู้โอนคนนี้จ่ายให้ชื่อไหน (arrayUnion — เพิ่มอย่างเดียว ไม่ทับของเดิม) · จำเฉพาะชื่อเต็ม (ไม่จำคำแรก/คำนำหน้า) */
 function slipLearn(s, names){
   const clean = [];
-  names.forEach(x => {
-    const full = String(x || '').trim();
-    if(!full) return;
-    [full, slipFirstWord(full)].forEach(v => { if(v && v.length >= 2 && !clean.includes(v)) clean.push(v); });
-  });
+  names.forEach(x => { const full = String(x || '').trim(); if(full && !clean.includes(full)) clean.push(full); });
   if(!clean.length) return;
   const k = slipKeys(s);
   [k.n, k.u].filter(Boolean).forEach(key => {
@@ -4567,7 +4595,7 @@ async function slipMarkCash(s){
       const snap = await tx.get(ref);
       if(!snap.exists || snap.data().status !== 'new') throw new Error('slip-taken');
       tx.update(ref, { status: 'cash', cashMarkedAt: new Date(), cashMarkedBy: slipActor(),
-                       cashSessionId: a.cashMatch.length === 1 ? a.cashMatch[0].sid : '' });
+                       cashSessionId: (a.cashMatch.length === 1 && a.cashMatch[0].sid !== '__local') ? a.cashMatch[0].sid : '' });
     });
     const k = slipKeys(s);
     const key = k.n || k.u;
@@ -4644,7 +4672,11 @@ function slipPicks(s, a){
     // ค่าเริ่มต้น = ชื่อที่ระบบเดาได้ (ถ้ายอดรวมของรอบเหล่านั้นไม่เกินยอดสลิป)
     const per = new Map(a.cands.map(x => [x.c.sid, x.c.per]));
     const sum = a.matches.reduce((t, m) => t + (per.get(m.sid) || 0), 0);
-    const pre = (a.amt === null || sum <= a.amt) ? a.matches.map(m => slipPickKey(m.sid, m.pid)) : [];
+    let pre = (a.amt === null || sum <= a.amt) ? a.matches.map(m => slipPickKey(m.sid, m.pid)) : [];
+    if(a.how === 'line'){                                   // เดาจากชื่อ LINE: เลือกให้ (ไม่ติ๊กอัตโนมัติ)
+      const x = a.cands.find(y => y.suggest.length);
+      if(x) pre = [slipPickKey(x.c.sid, x.suggest[0].id)];
+    }
     _slipPick.set(s.id, new Set(pre));
   }
   const set = _slipPick.get(s.id);
@@ -4970,7 +5002,7 @@ function parsePlayersFromText(text){
 
 /** อ่านเวลาเล่นจากโพสต์ลงชื่อ เช่น "⏰ เวลา 11:00 - 13:00 น." → {playStart:'11:00', playEnd:'13:00'} · ไม่พบ → null */
 function parsePlayTime(text){
-  const m = /เวลา\s*(\d{1,2})[:.](\d{2})\s*[-–]\s*(\d{1,2})[:.](\d{2})/.exec(text || '');
+  const m = /เวลา\s*(\d{1,2})[:.](\d{2})\s*(?:น\.?)?\s*[-–]\s*(\d{1,2})[:.](\d{2})/.exec(text || '');
   if(!m) return null;
   const [h1, m1, h2, m2] = [m[1], m[2], m[3], m[4]].map(Number);
   if(h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return null;
@@ -5271,7 +5303,8 @@ function onCostInputChange(e){
     _lastLocalCostEdit = Date.now();
     if(e?.target?.id === 'price-override'){
       // admin พิมพ์ราคาเอง → ล็อกไว้ · ลบจนว่าง → กลับเป็นอัตโนมัติ
-      session.priceOverrideManual = getNumInput('price-override') > 0;
+      // (ถ้ายืนยันบิลแล้ว ราคายังล็อกเสมอ แม้ลบช่องนี้ — ดู refreshAutoOverride)
+      session.priceOverrideManual = session.billFinalAt ? true : getNumInput('price-override') > 0;
     } else if(!session.billFinalAt){
       // ค่าใช้จ่ายเปลี่ยน → กลับมาคำนวณอัตโนมัติ (ตาม hint "cost เปลี่ยน = reset")
       // (ถ้ายืนยันบิลแล้ว ราคาคงที่ ไม่รีเซ็ต)
@@ -5284,7 +5317,8 @@ function onCostInputChange(e){
   session.shuttlePrice  = b.shuttlePrice;
   session.shuttleCount  = b.shuttleCount;
   session.memberEstimate = getNumInput('member-est');
-  session.priceOverride  = getNumInput('price-override');
+  const po = getNumInput('price-override');
+  if(po > 0 || !session.billFinalAt) session.priceOverride = po;   // บิลล็อก: ช่องว่างไม่ทับราคาที่ล็อก
   if(e?.target?.id !== 'price-override'){
     refreshAutoOverride();
   }
