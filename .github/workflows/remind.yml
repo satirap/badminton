@@ -1,0 +1,30 @@
+# เตือนค้างจ่าย — เรียก /api/remind ของ bot ทุก 30 นาที (ไม่ตั้ง secret/variable = ข้ามเฉย ๆ ไม่ error)
+# log ของ Actions ใน repo public เป็น public · endpoint ตอบเฉพาะ "จำนวน" ไม่มีชื่อ/ยอดเงิน
+# schedule ทำงานเฉพาะ default branch (main) · GitHub ปิด schedule อัตโนมัติหลัง repo เงียบ 60 วัน
+name: slip-reminders
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '1 = ไม่ส่งจริง (ชื่อไปอยู่ใน log ของ Vercel เท่านั้น)'
+        default: '1'
+permissions: {}
+concurrency:
+  group: slip-reminders
+  cancel-in-progress: false
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          URL: ${{ vars.REMIND_URL }}
+          SECRET: ${{ secrets.REMIND_SECRET }}
+          DRY: ${{ github.event.inputs.dry_run || '0' }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$SECRET" ]; then echo "reminders not configured - skipped"; exit 0; fi
+          if ! curl -fsS --max-time 60 -X POST -H "x-remind-secret: $SECRET" "$URL/api/remind?dry=$DRY"; then
+            echo "reminder call failed"; exit 1
+          fi

@@ -10,7 +10,9 @@
  *   - ไม่ลบข้อมูล · แก้ได้ field เดียวคือ `note` ของสลิปที่ยังรอจับคู่
  *   - รูปไม่ถูกส่งออกไปไหน: ส่งเฉพาะข้อความใน QR ไปให้ API ตรวจสลิป
  *   - ไม่เก็บเลขบัญชีผู้โอน
+ *   - (5.5.0) สรุป/เตือนค้างจ่ายอยู่ใน remind.js: อ่าน payment_sessions อย่างเดียว เขียนได้เฉพาะ slip_reminders
  */
+import { getAccessToken } from './gauth.js';
 
 export const SLIP_COLLECTION = 'slip_payments';
 const NOTE_WINDOW_MS = 3 * 60 * 1000;   // ข้อความภายใน 3 นาทีหลังส่งสลิป = หมายเหตุของสลิปนั้น
@@ -134,11 +136,53 @@ async function verifyWithEasySlip(payload, env, fetchFn){
   return { ok: false, fake: code === 'slip_not_found', code, message: code };
 }
 
+const SLIP2GO_OK = ['200000', '200200'];
+const SLIP2GO_DEFAULT_BASE = 'https://connect.slip2go.com';   // override ได้ด้วย SLIP2GO_BASE_URL
+
+/** Slip2Go: ส่งเฉพาะข้อความใน QR (ไม่ส่งรูป) · ตัดสินจาก code ใน body ไม่ใช่ HTTP status */
+async function verifyWithSlip2Go(payload, env, fetchFn){
+  if(!env.SLIP2GO_SECRET)
+    return { ok: false, fake: false, code: 'no_config', message: 'SLIP2GO_SECRET missing' };
+  const base = String(env.SLIP2GO_BASE_URL || SLIP2GO_DEFAULT_BASE).replace(/\/+$/, '');
+  const raw = String(env.SLIP2GO_AUTH_MODE || 'bearer').toLowerCase() === 'raw';
+  const res = await fetchFn(`${base}/api/verify-slip/qr-code/info`, {
+    method: 'POST',
+    headers: { authorization: raw ? env.SLIP2GO_SECRET : `Bearer ${env.SLIP2GO_SECRET}`,
+               'content-type': 'application/json' },
+    body: JSON.stringify({ payload: { qrCode: payload } }),
+    signal: AbortSignal.timeout(12000),
+  });
+  const j = await res.json().catch(() => ({}));
+  const code = (j && j.code !== undefined && j.code !== null) ? String(j.code) : `http_${res.status}`;
+  const d = j && j.data;
+  const hasData = !!(d && typeof d === 'object' && d.transRef);
+  if((SLIP2GO_OK.includes(code) || code === '200501') && hasData){
+    return { ok: true, providerDup: code === '200501', slip: slip2goSlip(d) };
+  }
+  // 200500 = สลิปปลอม → ปฏิเสธ · อื่น ๆ (200404 ยังไม่พบ, 401xxx, 429000, 5xx, ไม่ใช่ JSON) → เก็บเป็น "ยังไม่ตรวจ"
+  return { ok: false, fake: code === '200500', code, message: (j && j.message) || '' };
+}
+
+function slip2goSlip(d){
+  const txt = v => (v && typeof v === 'object') ? (v.th || v.en || '') : (v || '');
+  const ra = (d.receiver && d.receiver.account) || {};
+  return {
+    transRef:        d.transRef || '',
+    amount:          toNumber(d.amount),
+    senderName:      txt(d.sender && d.sender.account && d.sender.account.name),
+    sendingBank:     (d.sender && d.sender.bank && d.sender.bank.id) || '',
+    receiverName:    txt(ra.name),
+    receiverAccount: (ra.bank && ra.bank.account) || (ra.proxy && ra.proxy.account) || '',
+    transAt:         d.dateTime || null,
+  };
+}
+
 export async function verifySlip(payload, env, fetchFn){
   try{
     const provider = (env.SLIP_PROVIDER || 'slipok').toLowerCase();
     if(provider === 'easyslip') return await verifyWithEasySlip(payload, env, fetchFn);
     if(provider === 'slipok')   return await verifyWithSlipOk(payload, env, fetchFn);
+    if(provider === 'slip2go')  return await verifyWithSlip2Go(payload, env, fetchFn);
     return { ok: false, fake: false, code: 'no_provider', message: `unknown SLIP_PROVIDER ${provider}` };
   }catch(e){
     return { ok: false, fake: false, code: 'network', message: String(e && e.message || e) };
@@ -158,6 +202,31 @@ export function receiverMatches(slip, receiverMatch){
     if(kd && kd.length === k.replace(/[\s-]/g, '').length) return digits.endsWith(kd);   // เป็นตัวเลขล้วน
     return name.includes(squash(k));
   });
+}
+
+/* ───────────────────────── ชื่อ/คีย์ผู้โอน (คัดลอกจาก payment.html — keep in sync) ───────────────────────── */
+
+/** ทำชื่อให้เทียบกันได้: ตัดช่องว่าง/อีโมจิ/เครื่องหมาย + ตัวพิมพ์เล็ก */
+export function slipNorm(s){
+  return String(s || '').normalize('NFKC').toLowerCase()
+    .replace(/[\p{Extended_Pictographic}️‍]/gu, '')
+    .replace(/[\s.\-_~*!@#()\[\]{}'"`,:;|\/\\+]+/g, '');
+}
+
+/** key ที่ใช้จำผู้โอน: n_ = ชื่อ+ธนาคารในสลิป (แม่นกว่า) · u_ = LINE userId ของคนโพสต์ */
+export function slipKeys(s){
+  const keys = { n: '', u: '' };
+  const n = slipNorm(s.senderName);
+  if(n) keys.n = 'n_' + (s.sendingBank || 'x') + '_' + n;
+  if(s.lineUserId) keys.u = 'u_' + s.lineUserId;
+  return keys;
+}
+
+/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกใช้เมื่อยาว ≥ 2 และต่างจากชื่อเต็ม (keep in sync กับ payment.html) */
+export function slipNameKeys(name){
+  const full = slipNorm(name);
+  const first = slipNorm(String(name || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/\s+/)[0]);
+  return [full, first].filter((k, i, a) => k && k.length >= 2 && a.indexOf(k) === i);
 }
 
 /* ───────────────────────── Firestore REST ───────────────────────── */
@@ -180,17 +249,61 @@ function fsFields(obj){
   return f;
 }
 
+let _fsAuthLogged = false;
+
+/** ทุกการเรียก Firestore ผ่านที่นี่: มี service account → Bearer token · ไม่มี → ?key= (เหมือนเดิมทุกอย่าง) */
+export async function fsFetch(env, fetchFn, url, init = {}){
+  const tok = await getAccessToken(env, fetchFn, Date.now());
+  if(!_fsAuthLogged){ _fsAuthLogged = true; console.log(`[fs] auth=${tok ? 'sa' : 'apikey'}`); }
+  if(tok){
+    return fetchFn(url, { ...init, headers: { ...(init.headers || {}), authorization: `Bearer ${tok}` } });
+  }
+  return fetchFn(url + (url.includes('?') ? '&' : '?') + `key=${env.FIREBASE_API_KEY}`, init);
+}
+
+/** Firestore REST value → JS */
+export function fsDecode(v){
+  if(!v || typeof v !== 'object') return null;
+  if('stringValue' in v) return v.stringValue;
+  if('integerValue' in v) return Number(v.integerValue);
+  if('doubleValue' in v) return Number(v.doubleValue);
+  if('booleanValue' in v) return v.booleanValue;
+  if('nullValue' in v) return null;
+  if('timestampValue' in v) return new Date(v.timestampValue);
+  if('mapValue' in v){
+    const o = {};
+    for(const [k, x] of Object.entries(v.mapValue.fields || {})) o[k] = fsDecode(x);
+    return o;
+  }
+  if('arrayValue' in v) return (v.arrayValue.values || []).map(fsDecode);
+  return null;
+}
+
+function fsDecodeDoc(doc){
+  const data = {};
+  for(const [k, x] of Object.entries(doc.fields || {})) data[k] = fsDecode(x);
+  return { name: doc.name, id: String(doc.name || '').split('/').pop(), data };
+}
+
 async function fsExists(env, fetchFn, path){
-  const res = await fetchFn(`${fsBase(env)}/${path}?key=${env.FIREBASE_API_KEY}&mask.fieldPaths=status`);
+  const res = await fsFetch(env, fetchFn, `${fsBase(env)}/${path}?mask.fieldPaths=status`);
   if(res.status === 404) return false;
   if(res.ok) return true;
   throw new Error(`firestore get ${res.status}`);
 }
 
+/** อ่านเอกสารเดียว · ไม่มี → null */
+export async function fsGet(env, fetchFn, path){
+  const res = await fsFetch(env, fetchFn, `${fsBase(env)}/${path}`);
+  if(res.status === 404) return null;
+  if(!res.ok) throw new Error(`firestore get ${res.status}`);
+  return fsDecodeDoc(await res.json());
+}
+
 /** สร้างเอกสารใหม่เท่านั้น — มีอยู่แล้วคืน 'exists' (ไม่เขียนทับ) */
-async function fsCreate(env, fetchFn, collection, id, data){
-  const res = await fetchFn(
-    `${fsBase(env)}/${collection}?documentId=${encodeURIComponent(id)}&key=${env.FIREBASE_API_KEY}`, {
+export async function fsCreate(env, fetchFn, collection, id, data){
+  const res = await fsFetch(env, fetchFn,
+    `${fsBase(env)}/${collection}?documentId=${encodeURIComponent(id)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ fields: fsFields(data) }),
@@ -200,40 +313,49 @@ async function fsCreate(env, fetchFn, collection, id, data){
   return 'created';
 }
 
-/** สลิปที่ยังรอจับคู่ของ user คนนี้ (ล่าสุด ภายในช่วงเวลา note) */
-async function fsFindRecentNewSlip(env, fetchFn, lineUserId, now){
-  const eq = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } });
-  const res = await fetchFn(`${fsBase(env)}:runQuery?key=${env.FIREBASE_API_KEY}`, {
+/** แก้เฉพาะ field ที่ระบุ (updateMask) ของเอกสารที่มีอยู่แล้ว · docName = "projects/.../documents/..." */
+export async function fsPatch(env, fetchFn, docName, data, fieldPaths){
+  const mask = fieldPaths.map(f => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&');
+  const res = await fsFetch(env, fetchFn,
+    `https://firestore.googleapis.com/v1/${docName}?${mask}&currentDocument.exists=true`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ fields: fsFields(data) }),
+    });
+  if(!res.ok) throw new Error(`firestore patch ${res.status}`);
+}
+
+/** runQuery → [{name,id,data}] (data ถอดรหัสแล้ว) */
+export async function fsRunQuery(env, fetchFn, structuredQuery){
+  const res = await fsFetch(env, fetchFn, `${fsBase(env)}:runQuery`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ structuredQuery: {
-      from: [{ collectionId: SLIP_COLLECTION }],
-      where: { compositeFilter: { op: 'AND', filters: [eq('lineUserId', lineUserId), eq('status', 'new')] } },
-      limit: 20,
-    }}),
+    body: JSON.stringify({ structuredQuery }),
   });
   if(!res.ok) throw new Error(`firestore query ${res.status}`);
   const rows = await res.json();
+  return rows.filter(r => r.document).map(r => fsDecodeDoc(r.document));
+}
+
+/** สลิปที่ยังรอจับคู่ของ user คนนี้ (ล่าสุด ภายในช่วงเวลา note) */
+async function fsFindRecentNewSlip(env, fetchFn, lineUserId, now){
+  const eq = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } });
+  const rows = await fsRunQuery(env, fetchFn, {
+    from: [{ collectionId: SLIP_COLLECTION }],
+    where: { compositeFilter: { op: 'AND', filters: [eq('lineUserId', lineUserId), eq('status', 'new')] } },
+    limit: 20,
+  });
   let best = null;
   for(const r of rows){
-    const doc = r.document;
-    if(!doc) continue;
-    const t = Date.parse(doc.fields && doc.fields.receivedAt && doc.fields.receivedAt.timestampValue || '');
+    const t = r.data.receivedAt instanceof Date ? r.data.receivedAt.getTime() : NaN;
     if(!Number.isFinite(t) || now - t > NOTE_WINDOW_MS || now < t) continue;
-    if(!best || t > best.t) best = { t, name: doc.name, note: (doc.fields.note && doc.fields.note.stringValue) || '' };
+    if(!best || t > best.t) best = { t, name: r.name, note: r.data.note || '' };
   }
   return best;
 }
 
 async function fsSetNote(env, fetchFn, docName, note){
-  const res = await fetchFn(
-    `https://firestore.googleapis.com/v1/${docName}?key=${env.FIREBASE_API_KEY}` +
-    `&updateMask.fieldPaths=note&currentDocument.exists=true`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ fields: fsFields({ note }) }),
-    });
-  if(!res.ok) throw new Error(`firestore note ${res.status}`);
+  await fsPatch(env, fetchFn, docName, { note }, ['note']);
 }
 
 /* ───────────────────────── LINE API ───────────────────────── */
@@ -256,6 +378,44 @@ async function lineDisplayName(env, fetchFn, source){
     if(!res.ok) return '';
     return (await res.json()).displayName || '';
   }catch(e){ return ''; }
+}
+
+/** push ข้อความ (นับโควตาข้อความของ OA · push เข้ากลุ่ม = นับตามจำนวนสมาชิก) */
+export async function linePush(env, fetchFn, to, text){
+  const res = await fetchFn('https://api.line.me/v2/bot/message/push', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ to, messages: [{ type: 'text', text }] }),
+  });
+  if(!res.ok) throw new Error(`line push ${res.status}`);
+}
+
+/** โควตาที่เหลือของเดือนนี้ · ไม่จำกัด → Infinity · อ่านไม่ได้ → null */
+export async function lineQuotaLeft(env, fetchFn){
+  try{
+    const h = { authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}` };
+    const q = await fetchFn('https://api.line.me/v2/bot/message/quota', { headers: h });
+    if(!q.ok) return null;
+    const qj = await q.json();
+    if(qj.type === 'none') return Infinity;
+    if(qj.type !== 'limited' || !Number.isFinite(qj.value)) return null;
+    const c = await fetchFn('https://api.line.me/v2/bot/message/quota/consumption', { headers: h });
+    if(!c.ok) return null;
+    const cj = await c.json();
+    if(!Number.isFinite(cj.totalUsage)) return null;
+    return qj.value - cj.totalUsage;
+  }catch(e){ return null; }
+}
+
+/** จำนวนสมาชิกในกลุ่ม · อ่านไม่ได้ → null */
+export async function lineGroupCount(env, fetchFn, groupId){
+  try{
+    const res = await fetchFn(`https://api.line.me/v2/bot/group/${groupId}/members/count`,
+      { headers: { authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}` } });
+    if(!res.ok) return null;
+    const j = await res.json();
+    return Number.isFinite(j.count) ? j.count : null;
+  }catch(e){ return null; }
 }
 
 async function lineReply(env, fetchFn, replyToken, text){
@@ -322,6 +482,7 @@ async function handleImage(event, env, deps){
     senderName:  slip ? slip.senderName : '',
     verified:    !!slip,
     verifyError: slip ? '' : v.code,
+    providerDup: !!(v.ok && v.providerDup),
     receiverOk,
     transAt,
     lineUserId:  event.source.userId || '',
@@ -339,7 +500,9 @@ async function handleImage(event, env, deps){
 
   if(!slip){
     if(shouldReply(env, true)) await lineReply(env, fetchFn, event.replyToken,
-      '🧾 รับสลิปแล้ว แต่ยังตรวจยอดอัตโนมัติไม่ได้ แอดมินจะตรวจให้');
+      v.code === '200404'
+        ? '🧾 รับสลิปแล้ว ธนาคารยังไม่ยืนยันรายการ (บางธนาคารช้าไม่กี่นาที) แอดมินจะตรวจให้'
+        : '🧾 รับสลิปแล้ว แต่ยังตรวจยอดอัตโนมัติไม่ได้ แอดมินจะตรวจให้');
     return `stored-unverified:${v.code}`;
   }
   if(receiverOk === false){

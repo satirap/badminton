@@ -1,0 +1,35 @@
+// ⚠️ ยังไม่ได้ deploy — ไฟล์นี้เป็นร่างสำหรับ Firestore → Rules (ขั้นตอน/ข้อจำกัดอยู่ใน linebot/README.md หัวข้อ "ความปลอดภัย")
+// ห้ามใส่ uid/อีเมลในไฟล์นี้ (repo เป็น public) — แอดมินอยู่ในคอลเลกชัน app_admins
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin()  { return signedIn() && exists(/databases/$(database)/documents/app_admins/$(request.auth.uid)); }
+
+    // index/admin/pairing/randomize ยังไม่มี login → เหมือนเดิม (เปิดสาธารณะ)
+    match /players/{id}       { allow read, write: if true; }
+    match /scores/{id}        { allow read, write: if true; }
+    match /config/{id}        { allow read, write: if true; }
+    match /play_sessions/{id} { allow read, write: if true; }
+
+    // payment.html (anonymous auth): กันการอ่านผ่าน REST ด้วย key อย่างเดียว ไม่ได้กันคนตั้งใจ
+    match /payment_sessions/{id} { allow read, write: if signedIn(); }
+    match /pool_state/{id}       { allow read, write: if signedIn(); }
+    match /shuttle_stock/{id}    { allow read, write: if signedIn(); }
+
+    // ชื่อจริงจากสลิป: เฉพาะเครื่องแอดมินที่ลงทะเบียน · bot ใช้ service account (ข้าม rules)
+    match /slip_payments/{id} {
+      allow read: if isAdmin();
+      allow update: if isAdmin() && resource.data.status == 'new'
+        && request.resource.data.status in ['applied', 'ignored', 'cash']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+             ['status','sessionId','sessionIds','playerNames','appliedAuto','appliedAt','ignoredAt',
+              'cashMarkedAt','cashMarkedBy','cashSessionId']);
+      allow create, delete: if false;
+    }
+    match /slip_aliases/{id}   { allow read, create, update: if isAdmin(); allow delete: if false; }
+    match /slip_reminders/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /app_admins/{uid}    { allow get: if signedIn() && request.auth.uid == uid; allow list, write: if false; }
+    match /{document=**}       { allow read, write: if false; }
+  }
+}
