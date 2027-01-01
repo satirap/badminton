@@ -1577,6 +1577,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 .slip-actions button.primary{flex:1;border-color:var(--blue);background:var(--blue);color:#fff}
 .slip-actions button:disabled{opacity:.45;cursor:default}
 .slip-sess{margin-top:10px}
+.slip-old-btn{font:inherit;font-size:13px;font-weight:600;margin-top:10px;width:100%;min-height:44px;border-radius:12px;cursor:pointer;border:1.5px dashed var(--border);background:transparent;color:var(--mute-aa)}
 .slip-sess-head{font-size:12px;font-weight:700;color:var(--ink)}
 .slip-perm{display:none;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:700;word-break:break-all}
 .slip-actions button[data-act=cash]{color:var(--ink)}
@@ -1831,7 +1832,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.0 · build 2027-01-01 15:04 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.1 · build 2027-01-01 16:12 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2510,8 +2511,8 @@ function thaiDateShort(isoStr){
    SESSION MANAGEMENT
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
-const APP_VERSION = '5.7.0';
-const APP_BUILD = '2027-01-01 15:04';
+const APP_VERSION = '5.7.1';
+const APP_BUILD = '2027-01-01 16:12';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -3735,7 +3736,7 @@ function renderPayerChips(){
   const others = ps.filter(x => x !== p).map(x => ({ x, why: payerBlockReason(ps, p, x) }));
   box.innerHTML = `<button class="slip-chip ${_pmChosen ? '' : 'on'}" data-pm="" ${deps.length ? 'disabled' : ''}>จ่ายเอง</button>` +
     others.map(({ x, why }) =>
-      `<button class="slip-chip ${_pmChosen === x.id ? 'on' : ''}" data-pm="${escHtml(x.id)}" ${why ? `disabled title="${escHtml(why)}"` : ''}>${escHtml(x.name)}</button>`).join('');
+      `<button class="slip-chip ${_pmChosen === x.id ? 'on' : ''}" data-pm="${escHtml(x.id)}" ${why ? `disabled title="${escHtml(why)}"` : ''}>${escHtml(dupName(session.players, x))}</button>`).join('');
   const blocked = others.filter(o => o.why).map(o => o.why);
   document.getElementById('pm-hint').textContent = deps.length
     ? `${p.name} จ่ายให้คนอื่นอยู่ (${deps.map(y => y.name).join(', ')}) — ย้ายคนเหล่านั้นก่อน`
@@ -4846,6 +4847,7 @@ async function shareCurrentSession(){
    ════════════════════════════════════════════════════════════════ */
 const SLIP_COL = 'slip_payments';
 const SLIP_ALIAS_COL = 'slip_aliases';
+const _slipShowOld = new Set();         // สลิปที่แอดมินกด "ดูรอบเก่า"
 const SLIP_LOOKBACK_DAYS = 60;          // รอบที่เก่ากว่านี้ไม่เสนอให้จับคู่
 const SLIP_PREPAY_MS = 24 * 3600e3;     // สลิปจ่ายล่วงหน้าได้ไม่เกิน 1 วันก่อนวันของรอบ
 const SLIP_AUTO_MAX_AGE_MS = 3 * 24 * 3600e3;   // ติ๊กอัตโนมัติเฉพาะรอบที่ยังเปิด หรือเพิ่งจบไม่เกิน 3 วัน (รอบเก่ากว่านี้ให้เลือกเอง)
@@ -5405,7 +5407,13 @@ function renderSlipModal(){
     if(s.providerDup) flags.push(['bad', 'ผู้ตรวจสลิปแจ้งว่าสลิปนี้เคยถูกตรวจแล้ว — ตรวจให้แน่ใจก่อนยืนยัน']);
     if(s.receiverOk === false) flags.push(['bad', 'สลิปนี้ไม่ได้โอนเข้าบัญชีก๊วน']);
     if(a.alreadyPaidHint) flags.unshift(['bad', `คนที่ ${s.senderName || s.lineName || 'ผู้โอนนี้'} มักจ่ายให้ จ่ายครบแล้ว — อาจโอนซ้ำ · เช็กกับผู้โอน ถ้าซ้ำจริงกด "ข้าม" แล้วคืนเงิน`]);
-    a.cands.forEach(x => {
+    // รอบที่แสดงก่อน: รอบปัจจุบัน · รอบที่ระบบเดาชื่อได้ · รอบที่แตะเลือกไว้ · ถ้าไม่มีเลย = รอบล่าสุด · ที่เหลือพับไว้
+    const pickedSids = new Set([...picks].map(k => k.split('|')[0]));
+    let main = a.cands.filter(x => x.c.isCurrent || x.suggest.length || pickedSids.has(x.c.sid));
+    if(!main.length && a.cands.length) main = [a.cands[0]];
+    const older = a.cands.filter(x => !main.includes(x));
+    const showOld = _slipShowOld.has(s.id);
+    main.forEach(x => {
       if(x.n !== null && x.n > 1) flags.push(['', `ยอดนี้ = ${x.n} คน ของรอบ ${x.c.dateDisplay} (คนละ ${fmtBaht(x.c.per)}฿)`]);
     });
     if(a.amt !== null && a.cands.length && a.cands.every(x => x.n === null)){
@@ -5423,10 +5431,10 @@ function renderSlipModal(){
       if(x && !x.c.isCurrent) flags.push(['', `จ่ายย้อนหลังรอบ ${x.c.dateDisplay}`]);
     });
     if(!a.cands.length) flags.push(['', 'ไม่มีคนค้างจ่ายในรอบที่ตรงกับสลิปนี้']);
-    const sections = a.cands.map(x => {
+    const sections = (showOld ? a.cands : main).map(x => {
       const chips = x.c.unpaid.map(p => {
         const key = slipPickKey(x.c.sid, p.id);
-        return `<button class="slip-chip ${picks.has(key) ? 'on' : ''}" data-act="pick" data-sid="${escHtml(x.c.sid)}" data-pid="${escHtml(p.id)}" ${busy ? 'disabled' : ''}>${escHtml(p.name)}${(() => { const r = payRoot(x.c.players, p); return r !== p ? ` (จ่ายโดย ${escHtml(r.name)})` : ''; })()}</button>`;
+        return `<button class="slip-chip ${picks.has(key) ? 'on' : ''}" data-act="pick" data-sid="${escHtml(x.c.sid)}" data-pid="${escHtml(p.id)}" ${busy ? 'disabled' : ''}>${escHtml(dupName(x.c.players, p))}${(() => { const r = payRoot(x.c.players, p); return r !== p ? ` (จ่ายโดย ${escHtml(r.name)})` : ''; })()}</button>`;
       }).join('');
       return `<div class="slip-sess" data-sid="${escHtml(x.c.sid)}">
         <div class="slip-sess-head">รอบ ${escHtml(x.c.dateDisplay)}${x.c.status === 'complete' ? ' (จบแล้ว)' : ''} · ${x.c.per === null ? 'ยอดต่างกันรายคน' : `คนละ ${fmtBaht(x.c.per)}฿`} · ค้าง ${x.c.unpaid.length}</div>
@@ -5441,6 +5449,7 @@ function renderSlipModal(){
       ${s.note ? `<div class="slip-note">💬 ${escHtml(s.note)}</div>` : ''}
       ${flags.map(f => `<div class="slip-flag ${f[0]}">⚠️ ${escHtml(f[1])}</div>`).join('')}
       ${a.cands.length ? `<div class="slip-hint">แตะเลือกคนที่สลิปนี้จ่ายให้</div>${sections}` : ''}
+      ${older.length ? `<button class="slip-old-btn" data-act="old">${showOld ? '▲ ซ่อนรอบเก่า' : `▼ ดูรอบเก่า (${older.length} รอบ · ค้าง ${older.reduce((n, x) => n + x.c.unpaid.length, 0)} คน)`}</button>` : ''}
       <div class="slip-actions">
         <button class="primary" data-act="apply" ${busy || !picks.size ? 'disabled' : ''}>${busy ? 'กำลังบันทึก…' : `✅ ยืนยัน (${picks.size} คน)`}</button>
         <button data-act="cash" ${busy ? 'disabled' : ''}>💵 เงินสดที่เก็บมา</button>
@@ -5458,7 +5467,10 @@ function onSlipModalClick(ev){
   const s = _slips.find(x => x.id === card.dataset.slip);
   if(!s) return;
   const act = btn.dataset.act;
-  if(act === 'pick'){
+  if(act === 'old'){
+    if(_slipShowOld.has(s.id)) _slipShowOld.delete(s.id); else _slipShowOld.add(s.id);
+    renderSlipModal();
+  } else if(act === 'pick'){
     const set = _slipPick.get(s.id) || new Set();
     const key = slipPickKey(btn.dataset.sid, btn.dataset.pid);
     if(set.has(key)) set.delete(key); else set.add(key);
@@ -5830,26 +5842,48 @@ function switchSection(name){
  *  รองรับ: "1.", "1. ", "1.<no space>", "1 ", "1)", "1)<no space>", "10.", etc.
  *  ตัด: "22." (เลข+จุด เปล่า), "23" (เลขเปล่า), "24" (เลขเปล่า)
  */
-function parsePlayersFromText(text){
-  if(!text) return [];
-  const lines = text.split(/\r?\n/);
-  const names = [];
-  // ✅ regex ใช้ (.*) ไม่ใช่ (.+?) — กันเลข backtrack มาเป็นชื่อ "."
-  const re = /^\s*\d+\s*[\.\)]?\s*(.*)$/;
-  // ชื่อต้องมีอักขระอย่างน้อย 1 ตัวที่ไม่ใช่ตัวเลข/ช่องว่าง/punctuation พื้นฐาน
-  // (อนุญาต Thai, English, อื่น ๆ — เพราะอาจมี Th@mmie, ฯลฯ)
+/** อ่านโพสต์ลงชื่อ → { names, nums, skipped }
+ *  บรรทัดรายชื่อ = (อีโมจินำหน้าได้ เช่น 🍀) + เลข + . หรือ ) หรือช่องว่าง + ชื่อ · เลขเปล่า (17.) = ช่องว่าง ข้าม
+ *  🍀 ที่ติดหน้า/หลังชื่อเป็นเครื่องหมาย ไม่ใช่ชื่อ (ถ้าชื่อเป็น 🍀 ล้วนจะเก็บไว้)
+ *  skipped = บรรทัดที่ขึ้นต้นเหมือนรายชื่อแต่อ่านชื่อไม่ได้ (ไว้เตือนก่อนทับรายชื่อ) */
+const ROSTER_LEAD = /^[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D\s•·*\-–]*/u;
+const ROSTER_MARK = /^(?:\u{1F340}\uFE0F?\s*)+|(?:\s*\u{1F340}\uFE0F?)+$/gu;
+function parseRoster(text){
+  const out = { names: [], nums: [], skipped: [] };
+  if(!text) return out;
+  // ชื่อต้องมีอักขระอย่างน้อย 1 ตัวที่ไม่ใช่ตัวเลข/ช่องว่าง/punctuation พื้นฐาน (Thai, English, อีโมจิ, Th@mmie ฯลฯ)
   const hasLetter = /[^\d\s\.\,\)\(\-:;\[\]]/;
-  for(const raw of lines){
-    const line = raw.trim();
-    if(!line) continue;
-    const m = line.match(re);
-    if(!m) continue; // ไม่ขึ้นต้นด้วยตัวเลข = header / non-list line
-    const name = m[1].trim();
-    if(!name) continue;             // "22.", "23" → ตัวเลขเปล่า ข้าม
-    if(!hasLetter.test(name)) continue; // ":00", "..." → ไม่มีตัวอักษร ข้าม
-    names.push(name);
+  for(const raw of text.split(/\r?\n/)){
+    const line = raw.trim().replace(ROSTER_LEAD, '');
+    // ✅ (.*) ไม่ใช่ (.+?) — กันเลข backtrack มาเป็นชื่อ "." · เลขต้องตามด้วย . ) หรือช่องว่าง หรือจบบรรทัด
+    const m = /^(\d{1,3})(?:\s*[.)]|\s|$)\s*(.*)$/.exec(line);
+    if(!m) continue;                          // header / non-list line
+    const name = m[2].trim();
+    if(!name) continue;                       // "17." → ช่องว่าง
+    if(/^\d/.test(name) || !hasLetter.test(name)){   // "11.00-13.00 น." ":00" → ไม่ใช่ชื่อ
+      if(/^\d/.test(name) && hasLetter.test(name) && !/^\d{1,2}[.:]\d{2}/.test(line)) out.skipped.push(raw.trim());
+      continue;
+    }
+    const clean = name.replace(ROSTER_MARK, '').trim() || name;
+    out.names.push(Array.from(clean).slice(0, 40).join(''));
+    out.nums.push(Number(m[1]));
   }
-  return names;
+  return out;
+}
+function parsePlayersFromText(text){ return parseRoster(text).names; }
+
+/** ชื่อซ้ำในรอบเดียวกัน (เช่น "ภู" 2 คน) → ต่อท้ายด้วยลำดับในรายชื่อ "ภู #6" ให้แยกกันได้ */
+function dupName(players, p){
+  const k = slipNorm(p.name);
+  if(!k || (players || []).filter(x => x && slipNorm(x.name) === k).length < 2) return p.name;
+  return `${p.name} #${players.indexOf(p) + 1}`;
+}
+
+/** เลขที่ข้ามไปในรายชื่อ (เช่น 1,2,4 → [3]) — ใช้เตือนก่อนทับ */
+function rosterGaps(nums){
+  const gaps = [];
+  for(let i = 1; i < nums.length; i++) for(let n = nums[i - 1] + 1; n < nums[i] && gaps.length < 10; n++) gaps.push(n);
+  return gaps;
 }
 
 /** อ่านเวลาเล่นจากโพสต์ลงชื่อ เช่น "⏰ เวลา 11:00 - 13:00 น." → {playStart:'11:00', playEnd:'13:00'} · ไม่พบ → null */
@@ -5878,12 +5912,20 @@ function addPlayersFromPaste(){
   if(!_adminMode) return;
   const ta = document.getElementById('paste-input');
   const text = ta?.value || '';
-  const names = parsePlayersFromText(text);
+  const roster = parseRoster(text);
+  const names = roster.names;
   if(names.length === 0){
     toast('ไม่พบรายชื่อในข้อความ · ลองตรวจฟอร์แมต');
     return;
   }
   if(session.players.filter(p => payState(p) !== 'none').length > MAX_REVERSES_PER_WRITE){ toast(TOO_MANY_REVERSES, 4000); return; }
+  const gaps = rosterGaps(roster.nums);
+  const warn = [];
+  if(gaps.length) warn.push(`เลขที่หายไป: ${gaps.join(', ')}`);
+  if(roster.skipped.length) warn.push(`อ่านไม่ได้ ${roster.skipped.length} บรรทัด: ${roster.skipped.slice(0, 3).join(' / ')}`);
+  if((warn.length || session.players.length) && !confirm(
+      `อ่านได้ ${names.length} คน${warn.length ? '\n⚠️ ' + warn.join('\n⚠️ ') : ''}` +
+      (session.players.length ? `\n\nจะแทนที่รายชื่อเดิม ${session.players.length} คน` : '') + '\n\nตกลง?')) return;
   // ✅ Track old IDs as deleted — paste = intentional replace ไม่ให้ merge เอาคืนมา
   trackDeletedPlayerIds(session.players.map(p => p.id));
   // Replace player list ทั้งหมด (ไม่ append)

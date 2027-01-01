@@ -269,6 +269,7 @@ await test('7 picked total != slip amount -> confirm dialog text', async () => {
   const page = await open(db);
   await wait(page, () => _slips.length === 1 && _slipSessionsLoaded);
   await page.evaluate(() => openSlipModal());
+  await page.locator('.slip-old-btn').click();                 // S1 เป็นรอบเก่า → พับไว้
   await page.locator('.slip-sess[data-sid="S1"] .slip-chip', { hasText: 'ฟ้าใส' }).click();
   await page.locator('.slip-sess[data-sid="S1"] .slip-chip', { hasText: 'โอ๊ต' }).click();
   await page.locator('button[data-act="apply"]').click();
@@ -331,7 +332,7 @@ await test('10 parser on real sign-up format + parsePlayTime + name keys equal N
   const r = await page.evaluate(f => ({ names: parsePlayersFromText(f), time: parsePlayTime(f), none: parsePlayTime('ไม่มีเวลา'),
     bad: parsePlayTime('เวลา 25:00 - 13:00'), dot: parsePlayTime('เวลา 9.30-11.00'),
     norm: null }), FIXTURE);
-  eq(r.names, ['ชมพู่ ใจกล้า', '🍀 มะปราง', 'บอยโบ้ + เพื่อน', 'ฟ้าใส', 'จิ๊บจ๊อย (ตีไม่เก่งแต่ใจสู้ 555)', 'ปลาทู', '🐱 แมวส้ม', 'เอกชัย', 'โอ๊ต']);
+  eq(r.names, ['ชมพู่ ใจกล้า', 'มะปราง', 'บอยโบ้ + เพื่อน', 'ฟ้าใส', 'จิ๊บจ๊อย (ตีไม่เก่งแต่ใจสู้ 555)', 'ปลาทู', '🐱 แมวส้ม', 'เอกชัย', 'โอ๊ต']);
   eq(r.time, { playStart: '11:00', playEnd: '13:00' }); eq(r.none, null); eq(r.bad, null); eq(r.dot, { playStart: '09:30', playEnd: '11:00' });
   const n = await page.evaluate(F => ({ norm: F.norm.map(([i]) => slipNorm(i)), keys: F.keys.map(([i]) => slipKeys(i)), nk: F.nameKeys.map(([i]) => slipNameKeys(i)) }), NAMES);
   eq(n.norm, NAMES.norm.map(x => x[1])); eq(n.keys, NAMES.keys.map(x => x[1])); eq(n.nk, NAMES.nameKeys.map(x => x[1]));
@@ -339,6 +340,67 @@ await test('10 parser on real sign-up format + parsePlayTime + name keys equal N
   await page.evaluate(f => { document.getElementById('paste-input').value = f; addPlayersFromPaste(); }, FIXTURE);
   eq(await page.evaluate(() => [session.playStart, session.playEnd]), ['11:00', '13:00']);
   await page.close2();
+});
+
+/* ════════ 5.7.1 roster: 🍀 นำหน้าเลข · ชื่ออีโมจิ · ชื่อซ้ำ · เตือนก่อนทับ ════════ */
+const CLOVER_POST = ['🗓️ วันที่ (9) มีนาคม 70', '⏰ เวลา 18:00 - 20:00 น.', '📍 คอร์ท ทดสอบ สาย 2', '      คอร์ทที่ 1,2',
+  '💸 ค่าสนาม + ค่าลูก → หารเท่า ', '      [ปัดเศษเต็ม 10]', '⭐️ใช้ลูก ยี่ห้อสมมติ', '🍀1. ส้ม ตีไม่เก่งแต่ตีทุกวัน', '2.🍀 ขอตีด้วยคนนะ',
+  '🍀3. ขอให้ปีนี้ดีกว่าปีที่แล้วเยอะ ๆ', '🍀4. (moon)', '🍀5.ภู', '🍀6.ภู', '🍀7.ชื่อยาวมากจนต้องตัดบรรทัดไหมนะ เฮ้', '🍀8.🐧',
+  '🍀9. 🎾✌️🎾', '🍀10.ต่อ', '11.ฝน', '12.ข้าว', '13. แพร', '14.นัท', '15. ปาล์ม', '16. มะปราง', '17.', '18.', '19.', '20.', '21.', '22.', '',
+  '❤️(9)คนแรกแจกของที่ระลึก 🍀นะคะ❤️'].join('\n');
+await test('R1 clover post: 16 players, emoji names kept, 🍀 marks dropped, blanks/header/giveaway not counted, no warning', async () => {
+  const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} }, { phone: true });
+  const r = await page.evaluate(f => { const x = parseRoster(f); return { ...x, gaps: rosterGaps(x.nums) }; }, CLOVER_POST);
+  eq(r.names, ['ส้ม ตีไม่เก่งแต่ตีทุกวัน', 'ขอตีด้วยคนนะ', 'ขอให้ปีนี้ดีกว่าปีที่แล้วเยอะ ๆ', '(moon)', 'ภู', 'ภู', 'ชื่อยาวมากจนต้องตัดบรรทัดไหมนะ เฮ้', '🐧',
+    '🎾✌️🎾', 'ต่อ', 'ฝน', 'ข้าว', 'แพร', 'นัท', 'ปาล์ม', 'มะปราง']);
+  eq(r.nums, Array.from({ length: 16 }, (_, i) => i + 1)); eq(r.skipped, []); eq(r.gaps, []);
+  await page.evaluate(f => { document.getElementById('paste-input').value = f; addPlayersFromPaste(); }, CLOVER_POST);
+  const st = await page.evaluate(() => ({ n: session.players.length, ids: new Set(session.players.map(p => p.id)).size,
+    dup: session.players.filter(p => p.name === 'ภู').map(p => dupName(session.players, p)), one: dupName(session.players, session.players[0]) }));
+  if(process.env.SHOT_DIR){ await page.evaluate(() => switchSection('payment')); await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'roster-16.png'), fullPage: true }); }
+  eq([st.n, st.ids], [16, 16]); eq(st.dup, ['ภู #5', 'ภู #6']); eq(st.one, 'ส้ม ตีไม่เก่งแต่ตีทุกวัน');
+  eq(page.dialogs, []);
+  await page.close2();
+});
+await test('R2 gaps / unreadable lines / replacing a list ask first; cancel keeps the old list', async () => {
+  const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
+  const r = await page.evaluate(() => { const x = parseRoster('1. ก\n2. ข\n4. ง\n5. 7 โมงเช้า\n⏰ 11.00-13.00 น.\n3 🍀'); return { ...x, gaps: rosterGaps(x.nums) }; });
+  eq(r.names, ['ก', 'ข', 'ง', '🍀']); eq(r.skipped, ['5. 7 โมงเช้า']);
+  await page.evaluate(() => { document.getElementById('paste-input').value = '1. ก\n2. ข'; addPlayersFromPaste(); });
+  eq(page.dialogs, []);                                   // รายชื่อว่าง + ไม่มีเลขหาย → ไม่ถาม
+  await page.evaluate(() => { window.confirm = m => { window.__c = m; return false; }; document.getElementById('paste-input').value = '1. ค\n3. ง'; addPlayersFromPaste(); });
+  const c = await page.evaluate(() => ({ m: window.__c, names: session.players.map(p => p.name) }));
+  ok(c.m.includes('อ่านได้ 2 คน') && c.m.includes('เลขที่หายไป: 2') && c.m.includes('แทนที่รายชื่อเดิม 2 คน'), c.m);
+  eq(c.names, ['ก', 'ข']);
+  await page.close2();
+});
+
+/* ════════ 5.7.1 slip modal: รอบเก่าพับไว้ ════════ */
+await test('R3 slip modal shows the current session; older sessions fold behind "ดูรอบเก่า"; a guessed old session stays visible', async () => {
+  const db = { payment_sessions: obj([sess('S1', 10, 'complete', [P('ฟ้าใส'), P('ปลาทู')]), sess('S2', 20, 'complete', [P('ส้มโอ')]),
+    sess('CUR', 0, 'open', [P('ภู'), P('ภู2', { name: 'ภู' }), P('ต่อ')], { priceOverride: 120, priceOverrideManual: true, memberEstimate: 3 })]),
+    slip_payments: obj([slip('T9')]), slip_aliases: {} };
+  const page = await open(db, { phone: true });
+  await wait(page, () => typeof _slipSessionsLoaded !== 'undefined' && _slipSessionsLoaded && _slips.length === 1);
+  await page.evaluate(() => openSlipModal());
+  let t = await page.locator('#slip-modal-body').innerText();
+  ok(t.includes('ภู #1') && t.includes('ภู #2') && !t.includes('วันที่ S1') && !t.includes('วันที่ S2'), t);
+  ok(t.includes('ดูรอบเก่า (2 รอบ · ค้าง 3 คน)'), t);
+  if(process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'slip-folded.png') });
+  const btn = page.locator('.slip-old-btn');
+  ok((await btn.boundingBox()).height >= 44, 'tap target');
+  await btn.click();
+  t = await page.locator('#slip-modal-body').innerText();
+  ok(t.includes('วันที่ S1') && t.includes('วันที่ S2') && t.includes('ซ่อนรอบเก่า'), t);
+  if(process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'slip-open.png') });
+  await page.close2();
+  // ระบบรู้จักผู้โอน → รอบเก่าที่มีชื่อขึ้นเอง ไม่ต้องกด
+  const page2 = await open({ ...db, slip_aliases: ALIAS(['ส้มโอ']) });
+  await wait(page2, () => typeof _slipSessionsLoaded !== 'undefined' && _slipSessionsLoaded && _slips.length === 1);
+  await page2.evaluate(() => openSlipModal());
+  t = await page2.locator('#slip-modal-body').innerText();
+  ok(t.includes('วันที่ S2') && !t.includes('วันที่ S1') && t.includes('ดูรอบเก่า (1 รอบ · ค้าง 2 คน)'), t);
+  await page2.close2();
 });
 
 /* ════════ Fix round (QA findings) ════════ */
