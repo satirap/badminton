@@ -30,6 +30,7 @@
   --ink:     #1d1d1f;        /* Primary ink */
   --soft:    #424245;        /* Secondary */
   --mute:    #86868b;        /* Tertiary muted */
+  --mute-aa: #6e6e73;        /* muted ที่คอนทราสต์ ≥4.5:1 บนพื้นขาว — ใช้กับข้อความเล็กของ UI ใหม่ (สลิป/จ่ายโดย) */
   --accent:  #0066cc;        /* Apple action blue (unified theme) */
   --accent-dark: #004a99;
   --accent-light:#e8f1fc;    /* light blue tint for paid state */
@@ -1100,7 +1101,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 }
 
 .pc-head{
-  display:flex;align-items:center;gap:10px;
+  display:flex;align-items:center;gap:10px;padding-right:34px;   /* เว้นที่ให้ปุ่ม ✕ (44px) ไม่ทับยอดเงิน */
 }
 .pc-num{
   font-family:inherit;font-size:13px;font-weight:500;color:var(--mute);
@@ -1116,8 +1117,8 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 }
 .pc-amt small{font-size:12px;font-weight:500;color:var(--mute);margin-left:2px}
 .pc-del{
-  position:absolute;top:6px;right:6px;
-  width:24px;height:24px;border-radius:50%;border:none;padding:0;
+  position:absolute;top:0;right:0;
+  width:44px;height:44px;border-radius:50%;border:none;padding:0;
   background:transparent;color:var(--mute);font-size:13px;cursor:pointer;
   display:flex;align-items:center;justify-content:center;
   -webkit-tap-highlight-color:transparent;opacity:.5;
@@ -1550,29 +1551,32 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 .slip-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .slip-amt{font-size:22px;font-weight:800;color:var(--ink);font-family:'IBM Plex Mono',monospace}
 .slip-who{font-size:14px;font-weight:700;color:var(--ink)}
-.slip-meta{font-size:12px;color:var(--mute);margin-top:2px}
+.slip-meta{font-size:12px;color:var(--mute-aa);margin-top:2px}
 .slip-note{font-size:13px;margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--accent-light);color:var(--ink);word-break:break-word}
 .slip-flag{font-size:12px;font-weight:600;color:#b45309;margin-top:6px}
 .slip-flag.bad{color:#b91c1c}
-.slip-hint{font-size:12px;color:var(--mute);margin-top:10px}
+.slip-flag.pre{white-space:pre-line}
+.slip-hint{font-size:12px;color:var(--mute-aa);margin-top:10px}
 .slip-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .slip-chip{
-  font:inherit;font-size:13px;font-weight:600;padding:7px 12px;border-radius:999px;cursor:pointer;
+  font:inherit;font-size:13px;font-weight:600;padding:7px 12px;min-height:44px;border-radius:999px;cursor:pointer;
   border:1.5px solid var(--border);background:transparent;color:var(--ink);
 }
 .slip-chip.on{border-color:var(--blue);background:var(--accent-light);color:var(--blue)}
-.slip-actions{display:flex;gap:8px;margin-top:12px}
-.slip-actions button{font:inherit;font-size:14px;font-weight:700;padding:10px 12px;border-radius:12px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--mute)}
+.slip-chip:disabled{opacity:.5;cursor:default}
+.slip-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.slip-actions button{font:inherit;font-size:14px;font-weight:700;padding:10px 12px;min-height:44px;border-radius:12px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--mute-aa)}
 .slip-actions button.primary{flex:1;border-color:var(--blue);background:var(--blue);color:#fff}
 .slip-actions button:disabled{opacity:.45;cursor:default}
 .slip-sess{margin-top:10px}
 .slip-sess-head{font-size:12px;font-weight:700;color:var(--ink)}
-.slip-uid{margin-top:8px;font-size:10px;color:var(--mute);word-break:break-all;text-align:center}
+.slip-uid{margin-top:8px;font-size:11px;color:var(--mute-aa);word-break:break-all;text-align:center}
 .slip-perm{display:none;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:700;word-break:break-all}
 .slip-actions button[data-act=cash]{color:var(--ink)}
-.bill-lock-btn{margin-top:8px;font:inherit;font-size:13px;font-weight:700;padding:8px 12px;border-radius:10px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--ink)}
-.pc-payer-btn{border:0;background:transparent;font-size:16px;cursor:pointer;padding:2px 6px}
-.pc-payer-info{font-size:12px;color:var(--mute);margin:2px 0 6px 34px}
+.bill-lock-btn{margin-top:8px;font:inherit;font-size:13px;font-weight:700;padding:8px 12px;min-height:44px;border-radius:10px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--ink)}
+.pc-payer-row{display:flex;align-items:center;gap:8px;margin-left:34px}
+.pc-payer-btn{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px;border:1.5px solid var(--border);border-radius:10px;background:transparent;color:var(--ink);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.pc-payer-info{flex:1;min-width:0;font-size:12px;color:var(--mute-aa)}
 .slip-empty{text-align:center;color:var(--mute);font-size:14px;padding:30px 0}
 </style>
 </head>
@@ -1808,7 +1812,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.6.0 · build 2027-01-01 06:20 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.6.0 · build 2027-01-01 06:44 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2259,7 +2263,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 <div class="vm-overlay" id="payer-modal" style="display:none" onclick="if(event.target===this)closePayerModal()">
   <div class="vm-panel">
     <div class="vm-head">
-      <div><div class="vm-title" id="pm-title">👤</div><div class="vm-sub">ใครจ่ายให้คนนี้ (เฉพาะแอดมินเห็น)</div></div>
+      <div><div class="vm-title" id="pm-title">👤</div><div class="vm-sub">ใครจ่ายให้คนนี้ (แสดงเฉพาะในโหมดแอดมิน · ใช้ในข้อความเตือนในกลุ่ม)</div></div>
       <button class="vm-close" onclick="closePayerModal()" aria-label="ปิด">✕</button>
     </div>
     <div class="vm-body">
@@ -2267,7 +2271,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
       <input id="pm-name" maxlength="30" style="width:100%;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--border);margin-top:6px"/>
       <div class="slip-hint" style="margin-top:14px">ใครจ่ายให้คนนี้</div>
       <div class="slip-chips" id="pm-chips" onclick="onPayerChipClick(event)"></div>
-      <div class="slip-flag" id="pm-hint"></div>
+      <div class="slip-flag pre" id="pm-hint"></div>
       <div class="slip-actions"><button class="primary" onclick="savePayerModal()">บันทึก</button><button onclick="closePayerModal()">ยกเลิก</button></div>
     </div>
   </div>
@@ -2413,7 +2417,7 @@ function thaiDateShort(isoStr){
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
 const APP_VERSION = '5.6.0';
-const APP_BUILD = '2027-01-01 06:20';
+const APP_BUILD = '2027-01-01 06:44';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -2791,14 +2795,6 @@ let _lastLocalCostEdit = 0;    // เวลาที่ user แก้ค่า�
    ═══════════════════════════════════════════════════════════════ */
 const _recentlyDeletedIds = new Set();
 const DELETED_ID_TTL = 30000; // 30 วินาที — กัน race รอบใหญ่
-
-// ✅ Track ที่เพิ่งเปลี่ยน payment state (cash/transfer) → กัน merge overwrite
-const _recentlyToggledPayment = new Map(); // playerId → {cash, transfer, timestamp}
-const PAYMENT_TOGGLE_TTL = 10000; // 10 วินาที (network delay on mobile)
-function trackPaymentToggle(playerId, cash, transfer){
-  _recentlyToggledPayment.set(playerId, {cash, transfer, ts: Date.now()});
-  setTimeout(() => _recentlyToggledPayment.delete(playerId), PAYMENT_TOGGLE_TTL);
-}
 
 // ✅ Track ว่า user กำลัง interact กับ courts หรือไม่ (กัน dropdown ปิด)
 let _pendingCourtsMerge = null; // remote courts ที่รอ apply หลัง user blur
@@ -3236,6 +3232,10 @@ function addPlayer(name){
 }
 
 function deletePlayer(id){
+  const who = session.players.find(x => x.id === id);
+  if(!who) return;
+  const deps = session.players.filter(x => x.payerId === id).map(x => x.name);
+  if(!confirm(`ลบ ${who.name} ออกจากรอบนี้?` + (deps.length ? `\n(${deps.join(', ')} จะไม่มีคนจ่ายให้แล้ว — กลับไปจ่ายเอง)` : ''))) return;
   // ✅ Track deleted ID — กัน conservative merge เอา player กลับมา (multi-user safe)
   trackDeletedPlayerId(id);
   session.players.forEach(x => { if(x.payerId === id) delete x.payerId; });   // คนที่ถูกจ่ายให้กลับไปจ่ายเอง
@@ -3258,8 +3258,6 @@ function togglePay(id, type){
     p.transfer = !p.transfer;
     if(p.transfer) p.cash = false; // เลือก transfer → ยกเลิก cash
   }
-  // ✅ Track payment toggle — กัน listener merge overwrite (<5s)
-  trackPaymentToggle(id, p.cash, p.transfer);
   // ✅ Surgical update — แค่ toggle class ของ player card นี้ ไม่ rebuild ทั้ง table
   updatePlayerCardUI(id);
   renderSummary(); // safe — แค่ update text ไม่ rebuild player cards
@@ -3282,20 +3280,19 @@ function renderTable(){
               : p.cash ? 'paid-cash'
               : p.transfer ? 'paid-transfer' : '';
     const share = getPlayerShare(p);
-    return `<div class="player-card ${cls}" data-player-id="${p.id}">
-      <button class="pc-del" onclick="deletePlayer('${p.id}')" title="ลบ">✕</button>
+    return `<div class="player-card ${cls}" data-player-id="${escHtml(p.id)}">
+      <button class="pc-del" onclick="deletePlayer(${jsArg(p.id)})" title="ลบ" aria-label="ลบ">✕</button>
       <div class="pc-head">
         <div class="pc-num">${i+1}</div>
         <div class="pc-name">${escHtml(p.name)}</div>
-        ${_adminMode ? `<button class="pc-payer-btn admin-only-inline" onclick="openPayerModal('${p.id}')" title="ใครจ่ายให้">👤</button>` : ''}
         <div class="pc-amt">${fmtBaht(share)}<small>฿</small></div>
       </div>
-      ${_adminMode ? `<div class="pc-payer-info">${payerInfoHtml(p)}</div>` : ''}
+      ${_adminMode ? `<div class="pc-payer-row"><button class="pc-payer-btn admin-only-inline" onclick="openPayerModal(${jsArg(p.id)})">👤 ใครจ่าย</button><div class="pc-payer-info">${payerInfoHtml(p)}</div></div>` : ''}
       <div class="pc-pay-row">
-        <button class="pay-btn-big cash ${p.cash?'on':''}" onclick="togglePay('${p.id}','cash')">
+        <button class="pay-btn-big cash ${p.cash?'on':''}" onclick="togglePay(${jsArg(p.id)},'cash')">
           <span class="ic">💵</span><span>เงินสด</span>
         </button>
-        <button class="pay-btn-big transfer ${p.transfer?'on':''}" onclick="togglePay('${p.id}','transfer')">
+        <button class="pay-btn-big transfer ${p.transfer?'on':''}" onclick="togglePay(${jsArg(p.id)},'transfer')">
           <span class="ic">📲</span><span>โอน</span>
         </button>
       </div>
@@ -3303,8 +3300,8 @@ function renderTable(){
   }).join('');
 }
 
-/** "จ่ายโดย X" / "รวม N คน" / "โอนรวมกับ …" — เฉพาะแอดมินเท่านั้น (ไม่ render ให้สมาชิกทั่วไปเลย)
- *  หมายเหตุ: เป็นการซ่อนที่หน้าจอเท่านั้น — Firestore ยังอ่านได้สาธารณะ (ดู README หัวข้อความปลอดภัย) */
+/** "จ่ายโดย X" / "รวม N คน" / "โอนรวมกับ …" — แสดงเฉพาะในโหมดแอดมิน (ไม่ render ให้สมาชิกทั่วไป)
+ *  หมายเหตุ: ไม่ใช่ความลับ — Firestore ยังอ่านได้ (ดู README หัวข้อความปลอดภัย) และข้อความเตือนในกลุ่ม LINE แสดงชื่อเพื่อน */
 function payerInfoHtml(p){
   if(!_adminMode || !session) return '';
   const ps = session.players, root = payRoot(ps, p), out = [];
@@ -3343,15 +3340,31 @@ function openPayerModal(pid){
   renderPayerChips();
   document.getElementById('payer-modal').style.display = 'flex';
 }
+/** เหตุผลที่ p เลือก x เป็นผู้จ่ายไม่ได้ ('' = เลือกได้) — ใช้ทั้งตอนแสดงชิปและตอนบันทึก (ตรวจซ้ำกับข้อมูลล่าสุด) */
+function payerBlockReason(players, p, x){
+  if(!x || x === p) return 'ไม่พบผู้จ่ายที่เลือกแล้ว';
+  const deps = payGroup(players, p).filter(y => y !== p);
+  if(deps.length) return `${p.name} จ่ายให้คนอื่นอยู่ (${deps.map(y => y.name).join(', ')}) — ย้ายคนเหล่านั้นก่อน`;
+  if(x.payerId){
+    const r = payRoot(players, x);
+    return r !== x ? `${x.name} จ่ายโดย ${r.name} อยู่ — เป็นผู้จ่ายไม่ได้`
+                   : `${x.name} มีลิงก์ผู้จ่ายค้าง — เปิด 👤 ของ ${x.name} แล้วเลือก "จ่ายเอง" ก่อน`;
+  }
+  return '';
+}
 function renderPayerChips(){
-  const p = session.players.find(x => x.id === _pmPid);
+  const ps = session.players, p = ps.find(x => x.id === _pmPid);
   if(!p) return;
-  const hasDeps = session.players.some(x => x.payerId === p.id && x.id !== p.id);
+  const deps = payGroup(ps, p).filter(y => y !== p);
   const box = document.getElementById('pm-chips');
-  box.innerHTML = `<button class="slip-chip ${_pmChosen ? '' : 'on'}" data-pm="" ${hasDeps ? 'disabled' : ''}>จ่ายเอง</button>` +
-    session.players.filter(x => x.id !== p.id && !x.payerId).map(x =>
-      `<button class="slip-chip ${_pmChosen === x.id ? 'on' : ''}" data-pm="${escHtml(x.id)}" ${hasDeps ? 'disabled' : ''}>${escHtml(x.name)}</button>`).join('');
-  document.getElementById('pm-hint').textContent = hasDeps ? `${p.name} จ่ายให้คนอื่นอยู่ — ย้ายคนเหล่านั้นก่อน` : '';
+  const others = ps.filter(x => x !== p).map(x => ({ x, why: payerBlockReason(ps, p, x) }));
+  box.innerHTML = `<button class="slip-chip ${_pmChosen ? '' : 'on'}" data-pm="" ${deps.length ? 'disabled' : ''}>จ่ายเอง</button>` +
+    others.map(({ x, why }) =>
+      `<button class="slip-chip ${_pmChosen === x.id ? 'on' : ''}" data-pm="${escHtml(x.id)}" ${why ? `disabled title="${escHtml(why)}"` : ''}>${escHtml(x.name)}</button>`).join('');
+  const blocked = others.filter(o => o.why).map(o => o.why);
+  document.getElementById('pm-hint').textContent = deps.length
+    ? `${p.name} จ่ายให้คนอื่นอยู่ (${deps.map(y => y.name).join(', ')}) — ย้ายคนเหล่านั้นก่อน`
+    : blocked.slice(0, 4).join('\n');
 }
 function onPayerChipClick(ev){
   const b = ev.target.closest('button[data-pm]');
@@ -3360,24 +3373,63 @@ function onPayerChipClick(ev){
   renderPayerChips();
 }
 function closePayerModal(){ document.getElementById('payer-modal').style.display = 'none'; _pmPid = null; }
-function savePayerModal(){
+
+/** บันทึกชื่อ + ผู้จ่าย · อ่านรอบจาก cloud ใน transaction แล้วแก้เฉพาะคนนี้ (ไม่เขียนทับรายชื่อเก่าจากเครื่องที่ยังไม่ได้รับการเปลี่ยนแปลง)
+ *  และตรวจผู้จ่ายซ้ำกับข้อมูลล่าสุดก่อนบันทึก */
+async function savePayerModal(){
   const p = session.players.find(x => x.id === _pmPid);
   if(!p){ closePayerModal(); return; }
   const name = document.getElementById('pm-name').value.trim();
   if(!name || name.length > 30){ toast('ชื่อต้องยาว 1-30 ตัวอักษร'); return; }
-  if(session.players.some(x => x.id !== p.id && String(x.name).toLowerCase() === name.toLowerCase())){ toast('มีชื่อนี้แล้ว'); return; }
-  p.name = name;
-  if(_pmChosen) p.payerId = _pmChosen; else delete p.payerId;
-  trackPaymentToggle(p.id, p.cash, p.transfer);
+  const pid = p.id, chosen = _pmChosen, sid = session.id || editingId;
+  const edit = players => {
+    const me = players.find(x => x && x.id === pid);
+    if(!me) return 'ไม่พบรายชื่อนี้แล้ว (ถูกลบจากอีกเครื่อง)';
+    if(players.some(x => x && x !== me && String(x.name).toLowerCase() === name.toLowerCase())) return 'มีชื่อนี้แล้ว';
+    if(chosen){ const why = payerBlockReason(players, me, players.find(x => x && x.id === chosen)); if(why) return why; }
+    me.name = name;
+    if(chosen) me.payerId = chosen; else delete me.payerId;
+    return '';
+  };
+  let err = edit(session.players.map(x => ({ ...x })));
+  if(err){ toast(err); renderPayerChips(); return; }
+  let cloud = null;
+  if(sid && sid !== '__local'){
+    try{
+      const ref = db.collection('payment_sessions').doc(sid);
+      await db.runTransaction(async tx => {
+        cloud = null;
+        const snap = await tx.get(ref);
+        if(!snap.exists) return;
+        const list = (Array.isArray(snap.data().players) ? snap.data().players : []).map(x => ({ ...x }));
+        err = edit(list);
+        if(err) return;
+        cloud = list;
+        tx.update(ref, { players: list, updatedAt: new Date(), lastWriterId: _myWriterId, lastWriteId: ++_myLastWriteId });
+      });
+    }catch(e){ console.error('[payer] save failed', e); toast('❌ บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง'); return; }
+    if(err){ toast(err); renderPayerChips(); return; }
+  }
+  let pending = true;                                   // ไม่มีสำเนาใน cloud (รอบที่ยังไม่ถูกบันทึก) → ใช้ทางบันทึกเดิม
+  if(cloud){
+    const ids = new Set(cloud.map(x => x.id));
+    const localOnly = session.players.filter(x => !ids.has(x.id));
+    session.players = [...cloud, ...localOnly];         // cloud เป็นหลัก · คนที่เพิ่งเพิ่มในเครื่องนี้แต่ยังไม่ขึ้น cloud ไม่หาย
+    pending = localOnly.length > 0;
+  }else{
+    edit(session.players);
+  }
   closePayerModal();
-  renderTable(); renderPlayerListMini(); renderSummary(); saveDraft(); flushSyncNow();
+  renderTable(); renderPlayerListMini(); renderSummary();
+  if(pending){ saveDraft(); flushSyncNow(); }
+  else{ try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(session)); }catch(e){} }   // cloud เพิ่งถูกแก้แล้ว ไม่เขียนทับทั้งรายชื่อซ้ำ
 }
 
 /** ✅ Surgical update — แค่ toggle class แทนการ rebuild DOM ทั้งหมด */
 function updatePlayerCardUI(playerId){
   const p = session.players.find(p => p.id === playerId);
   if(!p) return;
-  const card = document.querySelector(`.player-card[data-player-id="${playerId}"]`);
+  const card = document.querySelector(`.player-card[data-player-id="${CSS.escape(String(playerId))}"]`);
   if(!card) return;
 
   // อัปเดต card class
@@ -3795,9 +3847,9 @@ async function loadHistory(){
         <div style="font-size:11px;color:var(--mute);margin-top:-4px;margin-bottom:8px">ยอดต่อคน ${fmtBaht(ppShow)} บาท · ยังไม่จ่าย ${(d.totalCount||0)-(d.paidCount||0)} คน${d.gongklang > 0 ? ` · <span style="color:var(--accent);font-weight:700">💰 กองกลาง ${fmtBaht(d.gongklang)} ฿</span>` : ''}</div>`}
         <div class="hc-names">${names||'—'}</div>
         <div class="hc-actions">
-          <button class="hc-btn view" onclick="viewSession('${doc.id}')">👁 เรียกดู</button>
-          <button class="hc-btn edit admin-only" onclick="editSession('${doc.id}')">✏️ แก้ไข</button>
-          <button class="hc-btn admin-only" onclick="deleteSession('${doc.id}',this)">🗑 ลบ</button>
+          <button class="hc-btn view" onclick="viewSession(${jsArg(doc.id)})">👁 เรียกดู</button>
+          <button class="hc-btn edit admin-only" onclick="editSession(${jsArg(doc.id)})">✏️ แก้ไข</button>
+          <button class="hc-btn admin-only" onclick="deleteSession(${jsArg(doc.id)},this)">🗑 ลบ</button>
         </div>
       </div>`;
     }).join('');
@@ -4306,7 +4358,7 @@ async function shareCurrentSession(){
    - ติ๊กเองอัตโนมัติเฉพาะ: ยอด = 1 คนพอดี + ระบบเคยจำผู้โอนคนนี้ (ตรงกับค้างจ่ายรายการเดียวในรอบใดก็ได้
      รวมรอบที่จบแล้ว) + ตรวจกับธนาคารผ่าน + ไม่ใช่คนเก็บเงินสด
      ที่เหลือ (โอนรวมหลายคน / ยอดไม่ลงตัว / ยังไม่รู้จักผู้โอน) → รอแอดมินยืนยัน
-   - 💵 เงินสดรวม: สลิปที่คนเก็บเงินสดโอนยอดรวมเข้าบัญชี → ไม่ติ๊กให้ใคร
+   - 💵 เงินสดที่เก็บมา: สลิปที่คนเก็บเงินสดโอนยอดรวมเข้าบัญชี → ไม่ติ๊กให้ใคร
    - จองสลิปด้วย transaction (status new → applied) กันสองเครื่องติ๊กซ้ำ
    - ไม่ลบเอกสาร: "ข้าม" = เปลี่ยน status เป็น ignored
    ════════════════════════════════════════════════════════════════ */
@@ -4346,7 +4398,7 @@ function slipKeys(s){
   return keys;
 }
 
-/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกช่วย "เดา" เมื่อโพสต์ลงชื่อมีคำต่อท้าย เช่น "ต้น อยากตีต้องได้ตี"
+/** [ชื่อเต็ม, คำแรก] ที่ normalize แล้ว — คำแรกช่วย "เดา" เมื่อโพสต์ลงชื่อมีคำต่อท้าย เช่น "ชมพู่ ใจกล้า"
  *  คำแรกใช้เมื่อยาว ≥ 2 ต่างจากชื่อเต็ม และไม่ใช่คำนำหน้า (พี่/น้อง/คุณ ...) · ใช้เป็นข้อเสนอเท่านั้น ห้ามติ๊กอัตโนมัติ
  *  (keep in sync กับ linebot/lib/core.js) */
 function slipNameKeys(name){
@@ -4432,8 +4484,10 @@ function slipAnalyze(s){
   const G = [];
   let hitAny = false;
   for(const c of eligible){
-    const hit = c.players.filter(p => slipNameMatches(known, p));
-    if(hit.length) hitAny = true;
+    const named = c.players.filter(p => slipNameMatches(known, p));
+    if(named.length) hitAny = true;
+    // คนที่จ่ายแล้วนับเป็นผู้ถูกจับคู่ได้เฉพาะตอนเป็นผู้จ่ายเอง (จ่ายให้เพื่อนทีหลังได้) · เพื่อนที่จ่ายแล้วส่งสลิปซ้ำ ต้องไม่ไปติ๊กผู้จ่ายที่ยังค้าง → ขึ้นเตือนโอนซ้ำแทน
+    const hit = named.filter(p => (!p.cash && !p.transfer) || payRoot(c.players, p) === p);
     const roots = [...new Set(hit.map(p => payRoot(c.players, p)))];
     for(const root of roots){
       const due = payGroup(c.players, root).filter(p => !p.cash && !p.transfer);
@@ -4646,7 +4700,6 @@ async function slipApplyNow(s, picks, isAuto){
     // server ยืนยันการจองแล้ว → ค่อยติ๊กในรอบปัจจุบัน (ทางบันทึกเดิมของแอป)
     curPlayers.forEach(p => {
       p.transfer = true; p.cash = false; p.slipRef = s.id;
-      trackPaymentToggle(p.id, false, true);
       updatePlayerCardUI(p.id);
     });
     if(curPlayers.length > 1) renderTable();              // ให้ "🧾 โอนรวมกับ …" ของทุกการ์ดอัปเดตพร้อมกัน
@@ -4701,12 +4754,13 @@ function slipActor(){
   catch(e){ return _myWriterId; }
 }
 
-/** 💵 เงินสดรวม: คนเก็บเงินสดโอนยอดรวมเข้าบัญชี → ไม่ติ๊กให้ใคร · จำว่าผู้โอนเป็นคนเก็บเงินสด (ไม่ติ๊กอัตโนมัติอีก)
- *  ไม่มีปุ่มยกเลิกใน UI (เอกสารเก็บ status:'cash' ไว้ ไม่ลบอะไร) */
+/** 💵 เงินสดที่เก็บมา: คนเก็บเงินสดโอนยอดรวมเข้าบัญชี → ไม่ติ๊กให้ใคร · จำว่าผู้โอนเป็นคนเก็บเงินสด (ไม่ติ๊กอัตโนมัติอีก)
+ *  ย้อนสถานะ "คนเก็บเงินสด" ได้ที่ slipUnmarkCashCollector (เขียนระดับ field ไม่ลบอะไร · สลิปที่ทำเครื่องหมายไปแล้วไม่ย้อน) */
 async function slipMarkCash(s){
   if(_slipBusy.has(s.id)) return;
   const a = slipAnalyze(s);
-  if(!confirm(`สลิป ${fmtBaht(s.amount||0)}฿ ของ ${s.senderName||s.lineName||'ไม่ทราบชื่อ'} = เงินสดรวมที่คนเก็บเงินสดโอนเข้า?\n(ไม่ติ๊กให้ใคร · ติ๊ก "สด" ให้คนที่จ่ายเงินสดในรอบเอง)`)) return;
+  const who = s.senderName || s.lineName || 'ไม่ทราบชื่อ';
+  if(!confirm(`สลิป ${fmtBaht(s.amount||0)}฿ นี้คือเงินสดที่ ${who} เก็บจากคนอื่นแล้วโอนเข้าก๊วน ใช่ไหม?\n• ไม่ติ๊กให้ใคร (ติ๊ก "สด" ให้คนที่จ่ายสดเอง)\n• สลิปของ ${who} ครั้งต่อไปจะไม่ติ๊กอัตโนมัติอีก\n• ยกเลิกสถานะนี้ได้ในหน้าสลิป (ปุ่ม "ยกเลิกสถานะคนเก็บเงินสด" ตอนมีสลิปใหม่ของคนนี้)`)) return;
   _slipBusy.add(s.id);
   slipRenderAll();
   try{
@@ -4727,7 +4781,7 @@ async function slipMarkCash(s){
     }
     _slips = _slips.filter(x => x.id !== s.id);
     _slipPick.delete(s.id);
-    toast(`💵 บันทึกเป็นเงินสดรวม ${fmtBaht(s.amount || 0)}฿ แล้ว`);
+    toast(`💵 บันทึกเป็นเงินสดที่เก็บมา ${fmtBaht(s.amount || 0)}฿ แล้ว`);
   }catch(e){
     if(e && e.message === 'slip-taken') toast('สลิปนี้ถูกจัดการจากอีกเครื่องแล้ว');
     else { console.error('[slip] cash failed', e); toast('❌ บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง'); }
@@ -4735,6 +4789,21 @@ async function slipMarkCash(s){
     _slipBusy.delete(s.id);
     slipRenderAll();
   }
+}
+
+/** ยกเลิกสถานะ "คนเก็บเงินสด" ของผู้โอนคนนี้ → สลิปครั้งต่อไปติ๊กอัตโนมัติได้อีก (แก้ field เดียว ไม่ลบเอกสาร) */
+async function slipUnmarkCashCollector(s){
+  const k = slipKeys(s), key = k.n || k.u;
+  if(!key || !_slipCashKeys.has(key)) return;
+  try{
+    await db.collection(SLIP_ALIAS_COL).doc(key).set({ cashCollector: false, updatedAt: new Date() }, { merge: true });
+    _slipCashKeys.delete(key);
+    toast('ยกเลิกสถานะคนเก็บเงินสดแล้ว');
+  }catch(e){
+    console.error('[slip] uncash failed', e);
+    toast('❌ บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง');
+  }
+  slipRenderAll();
 }
 
 async function slipIgnore(s){
@@ -4831,6 +4900,7 @@ function renderSlipModal(){
     if(s.verifyError === '200404') flags.push(['bad', 'ธนาคารยังไม่พบรายการตอนตรวจ (บางธนาคารขึ้นช้า) — เช็กยอดในแอปธนาคารก่อนยืนยัน']);
     if(s.providerDup) flags.push(['bad', 'ผู้ตรวจสลิปแจ้งว่าสลิปนี้เคยถูกตรวจแล้ว — ตรวจให้แน่ใจก่อนยืนยัน']);
     if(s.receiverOk === false) flags.push(['bad', 'สลิปนี้ไม่ได้โอนเข้าบัญชีก๊วน']);
+    if(a.alreadyPaidHint) flags.unshift(['bad', `คนที่ ${s.senderName || s.lineName || 'ผู้โอนนี้'} มักจ่ายให้ จ่ายครบแล้ว — อาจโอนซ้ำ · เช็กกับผู้โอน ถ้าซ้ำจริงกด "ข้าม" แล้วคืนเงิน`]);
     a.cands.forEach(x => {
       if(x.n !== null && x.n > 1) flags.push(['', `ยอดนี้ = ${x.n} คน ของรอบ ${x.c.dateDisplay} (คนละ ${fmtBaht(x.c.per)}฿)`]);
     });
@@ -4842,9 +4912,8 @@ function renderSlipModal(){
       flags.push(['', 'ยังไม่รู้จักผู้โอนคนนี้ — เลือกชื่อ รอบหน้าระบบจำได้']);
     if(a.matches.length > 1) flags.push(['', 'ผู้โอนนี้ค้างมากกว่า 1 รายการ — เลือกเอง']);
     if(a.groupMismatch) flags.push(['', `ยอดไม่ตรงกับกลุ่มของ ${a.groupMismatch.root} (${a.groupMismatch.n} คน = ${fmtBaht(a.groupMismatch.total)}฿) — เลือกเอง`]);
-    if(a.cashCollector) flags.push(['', 'ผู้โอนนี้เคยโอน "เงินสดรวม" — ไม่ติ๊กอัตโนมัติ']);
+    if(a.cashCollector) flags.push(['', 'ผู้โอนนี้ถูกตั้งเป็น "คนเก็บเงินสด" — สลิปของเขาไม่ติ๊กอัตโนมัติ (ยกเลิกได้ด้วยปุ่มด้านล่าง)']);
     a.cashMatch.forEach(c => flags.push(['', `ยอดตรงกับเงินสดที่ติ๊กไว้ในรอบ ${c.dateDisplay} (${Math.round(c.cashTotal / (c.per || 1))} คน)`]));
-    if(a.alreadyPaidHint) flags.push(['bad', 'คนที่ผู้โอนนี้มักจ่ายให้ จ่ายแล้วทุกคน — อาจโอนซ้ำ']);
     a.matches.forEach(m => {
       const x = a.cands.find(y => y.c.sid === m.sid);
       if(x && !x.c.isCurrent) flags.push(['', `จ่ายย้อนหลังรอบ ${x.c.dateDisplay}`]);
@@ -4870,7 +4939,8 @@ function renderSlipModal(){
       ${a.cands.length ? `<div class="slip-hint">แตะเลือกคนที่สลิปนี้จ่ายให้</div>${sections}` : ''}
       <div class="slip-actions">
         <button class="primary" data-act="apply" ${busy || !picks.size ? 'disabled' : ''}>${busy ? 'กำลังบันทึก…' : `✅ ยืนยัน (${picks.size} คน)`}</button>
-        <button data-act="cash" ${busy ? 'disabled' : ''}>💵 เงินสดรวม</button>
+        <button data-act="cash" ${busy ? 'disabled' : ''}>💵 เงินสดที่เก็บมา</button>
+        ${a.cashCollector ? `<button data-act="uncash" ${busy ? 'disabled' : ''}>↩️ ยกเลิกสถานะคนเก็บเงินสด</button>` : ''}
         <button data-act="ignore" ${busy ? 'disabled' : ''}>ข้าม</button>
       </div>
     </div>`;
@@ -4904,6 +4974,8 @@ function onSlipModalClick(ev){
     slipApply(s, [...picks].map(slipPickParse), false);
   } else if(act === 'cash'){
     slipMarkCash(s);
+  } else if(act === 'uncash'){
+    slipUnmarkCashCollector(s);
   } else if(act === 'ignore'){
     slipIgnore(s);
   }
@@ -5188,7 +5260,7 @@ function renderPlayerListMini(){
     `<div class="player-list-item">
       <span class="num">${i+1}</span>
       <span class="name">${escHtml(p.name)}</span>
-      <button class="del" onclick="deletePlayer('${p.id}')" title="ลบ">✕</button>
+      <button class="del" onclick="deletePlayer(${jsArg(p.id)})" title="ลบ">✕</button>
     </div>`
   ).join('');
   updateSelectionCount();
@@ -5252,6 +5324,8 @@ function clearMemberSelection(){
 /* ================================================================
    UTILS
    ================================================================ */
+/** ค่าที่ใส่ใน onclick="fn(...)" — JSON string literal แล้ว HTML-escape (id จาก Firestore ห้ามหลุดออกนอก attribute/สตริง) */
+function jsArg(v){ return escHtml(JSON.stringify(String(v))); }
 function escHtml(s){
   return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -5646,7 +5720,7 @@ function renderPool(){
     const desc = escHtml(tx.description || (isIncome ? 'รายรับ' : 'รายจ่าย'));
     const bal = balanceMap[tx.id];
     // ✅ คลิกได้เฉพาะ admin mode
-    const clickAttr = _adminMode ? `onclick="openEditTx('${tx.id}')"` : '';
+    const clickAttr = _adminMode ? `onclick="openEditTx(${jsArg(tx.id)})"` : '';
     const cursorStyle = _adminMode ? '' : 'style="cursor:default"';
     return `
       <div class="pool-tx-item" ${clickAttr} ${cursorStyle}>
@@ -6148,7 +6222,7 @@ function renderStock(){
   }
   list.innerHTML = items.map(ev => {
     const editable = _adminMode && ev.type !== 'usage';
-    const clickAttr = editable ? `onclick="openStockEntry('${ev.id}')"` : 'style="cursor:default"';
+    const clickAttr = editable ? `onclick="openStockEntry(${jsArg(ev.id)})"` : 'style="cursor:default"';
     const dateStr = thaiDateShort(ev.date);
     let icon, title, amount, sub = `คงเหลือ ${fmtTubes(ev.balance)}`, badge = '';
     if(ev.type === 'purchase'){
