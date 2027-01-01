@@ -81,7 +81,7 @@ service cloud.firestore {
     match /slip_aliases/{id}   { allow read, create, update: if isAdmin(); allow delete: if false; }
     match /slip_reminders/{id} { allow read: if isAdmin(); allow write: if false; }
     // สมาชิกประจำ (id ถาวร): แอดมินเท่านั้น · ไม่มีการลบ
-    match /members/{mid} {
+    match /member_roster/{mid} {
       allow read: if isAdmin();
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(['displayName', 'aliases', 'note', 'createdAt', 'updatedAt'])

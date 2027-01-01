@@ -212,8 +212,8 @@ await check('E6 admin: 👤 new member is written with the link; not readable wi
   await page.evaluate(() => savePayerModal());
   await until(async () => dec(await readDoc('payment_sessions/CUR5')).players[0].memberId, 'memberId');
   const mid = dec(await readDoc('payment_sessions/CUR5')).players[0].memberId;
-  assert.equal(dec(await readDoc('members/' + mid)).displayName, 'เอ');
-  assert.equal((await fetch(`${FS}/members/${mid}`)).status, 403);
+  assert.equal(dec(await readDoc('member_roster/' + mid)).displayName, 'เอ');
+  assert.equal((await fetch(`${FS}/member_roster/${mid}`)).status, 403);
   assert.deepEqual(denied(page), []);
   await page.context().close();
 });

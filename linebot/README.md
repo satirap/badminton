@@ -176,7 +176,8 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 | ที่เก็บ | เก็บอะไร | สิทธิ์ |
 |---|---|---|
 | `payment_sessions/{id}/ledger/{entryId}` (subcollection) | รายการรับเงิน/ยกเลิก: ใคร กด เมื่อไร เท่าไร | เพิ่มได้เฉพาะแอดมิน/คนเก็บเงิน · **แก้/ลบไม่ได้** · อ่านเฉพาะแอดมิน |
-| `members/{id}` | สมาชิกประจำ: ชื่อ + ชื่อที่เคยใช้ | แอดมินเท่านั้น · ลบไม่ได้ |
+| `member_roster/{id}` | สมาชิกประจำ: ชื่อ + ชื่อที่เคยใช้ | แอดมินเท่านั้น · ลบไม่ได้ |
+| `members/{id}` (เดิม) | ข้อมูลเก่า 44 รายการ (name, playCount, lastPlayedAt · อัปเดตล่าสุด พ.ค. 2026) ไม่มีโค้ดใน repo ใช้ · 5.7.0 ไม่อ่าน/ไม่เขียน · rules ใหม่ไม่มี match จึงปิดอ่าน/เขียนจากเว็บ แต่ข้อมูลยังอยู่ครบ |
 | `app_settings/billing` | ค่าตั้งต้นของก๊วน: หารเท่า/บุฟเฟต์ | แอดมินเท่านั้น |
 
 ฟิลด์ใหม่ที่ทุกคนอ่านได้ในรอบที่เปิด: `players[].memberId` `payK` `payAmt` และ `billing` ของรอบ
@@ -239,14 +240,14 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 ทำในวันที่ไม่มีตี ช่วงกลางวัน (สลิปเข้าน้อย) · **ห้ามข้าม "หยุดถ้า"**
 
 **0. เตรียม (ยังไม่เปลี่ยนอะไร)**
-1. **สำรองทุก collection** ไป `backups/<timestamp>/` ตาม CLAUDE.md และตรวจจำนวน: `payment_sessions` `pool_state` `shuttle_stock` `slip_payments` `slip_aliases` `slip_reminders` `app_admins` `players` `scores` `config` `play_sessions` `members` `app_settings` และ subcollection `payment_sessions/*/ledger` ทุกรอบ (สามอย่างหลังมีเมื่อใช้ 5.7.0 แล้ว · ต้องสำรองก่อน publish rules ครั้งถัด ๆ ไป) · **ต้อง deploy bot พร้อมหน้าเว็บ** (`core.js` `amountOwed`)
+1. **สำรองทุก collection** ไป `backups/<timestamp>/` ตาม CLAUDE.md และตรวจจำนวน: `payment_sessions` `pool_state` `shuttle_stock` `slip_payments` `slip_aliases` `slip_reminders` `app_admins` `players` `scores` `config` `play_sessions` `members` (เดิม) `member_roster` `app_settings` และ subcollection `payment_sessions/*/ledger` ทุกรอบ (สามอย่างหลังมีเมื่อใช้ 5.7.0 แล้ว · ต้องสำรองก่อน publish rules ครั้งถัด ๆ ไป) · **ต้อง deploy bot พร้อมหน้าเว็บ** (`core.js` `amountOwed`)
    — เป็นการสำรองรอบสุดท้ายที่ apiKey สาธารณะยังอ่านได้
 2. Firestore → Rules → **คัดลอก rules ปัจจุบันเก็บในโฟลเดอร์ backup** · ดูว่ามีวันหมดอายุ `request.time < timestamp.date(...)` ไหม (แท็บ Rules มี version history ด้วย)
 
 3. **ดูรูปแบบ rules ที่ใช้จริง** (จากข้อ 2) เพราะผลช่วงหลัง deploy เว็บแต่ยังไม่ publish ต่างกัน:
    | rules ที่ใช้อยู่ | หลัง deploy 5.7.0 ก่อน publish |
    |---|---|
-   | เปิดหมด `match /{document=**} { allow read, write: if true; }` | login ได้ ติ๊กได้ · แต่ `ledger` `members` `app_settings` `app_admins` เปิดให้ทุกคนจนกว่าจะ publish |
+   | เปิดหมด `match /{document=**} { allow read, write: if true; }` | login ได้ ติ๊กได้ · แต่ `ledger` `member_roster` `app_settings` `app_admins` เปิดให้ทุกคนจนกว่าจะ publish |
    | แยกตาม collection และ **ไม่มี** `app_admins` | login แล้วขึ้น "ตรวจสิทธิ์ไม่สำเร็จ (ออฟไลน์?)" (ไม่ได้ออฟไลน์) · **ไม่มีใครเขียนได้เลย** หน้าเป็นอ่านอย่างเดียว |
    | มี `app_admins` แต่ **ไม่ครอบ** `payment_sessions/*/ledger` | login ได้ แต่การติ๊กเด้งกลับ บันทึกไม่ได้ |
 
@@ -285,7 +286,7 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 2. **Rules Playground** ต้องได้ตามนี้: ไม่ login `get /payment_sessions/<id รอบเปิด>` Allow · `get <id รอบจบ>` Deny · `delete /payment_sessions/<id>` Deny ·
    login UID = `line:U…` ของแอดมิน: `get /slip_payments/<id>` Allow, `delete /payment_sessions/<id>` Allow (จำลองเท่านั้น) · UID มั่ว: `get /slip_payments/<id>` Deny ·
    UID คนเก็บเงิน (ถ้ามี): `update` รอบเปิดเป็น `{status:'complete'}` Deny · `update` เปลี่ยน `perPerson` หรือ `billing` Deny · `get /payment_sessions/<id>/ledger/p_x_1` Deny ·
-   UID มั่ว: `get /members/x` Deny · `get /app_settings/billing` Deny · UID แอดมิน: `get /members/x` Allow
+   UID มั่ว: `get /member_roster/x` Deny · `get /app_settings/billing` Deny · UID แอดมิน: `get /member_roster/x` Allow
    (การสร้างรายการ `ledger` จำลองใน Playground ไม่ได้ครบ — ตรวจด้วยการติ๊กจริงแล้วเปิด 🧾 หลัง publish)
 3. **Publish** รอราว 1 นาที
 4. ตรวจด้วย apiKey สาธารณะ (อ่านอย่างเดียว · ตัว DELETE ชี้ id ที่ไม่มีจริง)
@@ -307,7 +308,7 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
    - ⚠️ **ชื่อจริงที่เก็บตั้งแต่ข้อ 4.5 จะกลับมาอ่านได้สาธารณะ** ทันทีที่ย้อน rules (`SLIP_MASK_NAMES=1` มีผลเฉพาะสลิปใหม่) · ถ้าต้องเอาออก เจ้าของจัดการเองใน console (แอปลบสลิปไม่ได้)
    - ย้อนแค่ rules พอเฉพาะเมื่อ rules เก่ายอมให้เขียน subcollection `ledger` (ดูข้อ 4) ไม่งั้นต้องย้อนเว็บ+bot ด้วย · **ห้าม** ย้อนเว็บไป ≤5.6 ขณะ rules 5.7 ยังใช้อยู่ (แอดมิน PIN จะเขียนไม่ได้)
 3. ข้อมูล: ไม่มีการย้าย/ลบ · backup จากข้อ 0.1 มีไว้ให้เจ้าของกู้เองถ้าจำเป็น
-4. ของ 5.7.0 ที่ค้างหลังย้อน: `ledger` `members` `app_settings` และฟิลด์ `memberId` `payK` `payAmt` `billing` ทิ้งไว้ได้ โค้ดเก่าไม่อ่าน ·
+4. ของ 5.7.0 ที่ค้างหลังย้อน: `ledger` `member_roster` `app_settings` และฟิลด์ `memberId` `payK` `payAmt` `billing` ทิ้งไว้ได้ โค้ดเก่าไม่อ่าน ·
    ย้อนแค่ rules: ประวัติ/สมาชิก/วิธีคิดเงินของ 5.7.0 จะเขียนตาม rules เก่าที่ใช้อยู่ (ถ้า rules เก่าไม่ยอมให้เขียน subcollection `ledger` การติ๊กจะบันทึกไม่ได้ทั้งชุด ต้องย้อนเว็บด้วย) ·
    ย้อนเว็บ+bot: ติ๊กระหว่างนั้นไม่มีในประวัติ (ขึ้น ⚠️ หลังอัปกลับ) และรอบบุฟเฟต์จะถูกโค้ดเก่าคิดแบบหารเท่า — **จบหรือเปลี่ยนรอบบุฟเฟต์เป็นหารเท่าก่อนย้อน**
 

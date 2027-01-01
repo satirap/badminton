@@ -71,5 +71,5 @@ test('RM4 runReminders uses alias memberIds, never touches ledger/members/app_se
   assert.ok(!JSON.stringify(out).includes('ปลาทู'));
   const fsUrls = fetchFn.calls.map(c => String(c.url)).filter(u => u.includes('firestore.googleapis.com'));
   assert.ok(fsUrls.length >= 3);
-  assert.deepEqual(fsUrls.filter(u => /\/ledger|\/members|app_settings/.test(u)), []);
+  assert.deepEqual(fsUrls.filter(u => /\/ledger|\/members|member_roster|app_settings/.test(u)), []);
 });
