@@ -9,7 +9,7 @@
  * เวลาทั้งหมด Asia/Bangkok (+07:00 ไม่มี DST)
  */
 import {
-  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm,
+  fsRunQuery, fsGet, fsCreate, fsPatch, slipKeys, slipNorm, payRoot,
   linePush, lineQuotaLeft, lineGroupCount, SLIP_COLLECTION,
 } from './core.js';
 
@@ -86,6 +86,21 @@ export function unpaidPlayers(s){
   return (s.players || []).filter(p => p && String(p.name || '').trim() && !p.cash && !p.transfer);
 }
 
+/** คนค้างจ่ายจัดเป็นกลุ่มตามผู้รับผิดชอบ (payerId ชั้นเดียว) · ผู้จ่ายที่จ่ายของตัวเองแล้วแต่เพื่อนยังค้าง ก็ยังเป็นผู้ถูกเตือน
+ *  → [{payer, payerPaid, names:[ชื่อคนค้างในกลุ่ม], count, amount}] · เอกสารเก่าไม่มี payerId = หนึ่งกลุ่มต่อหนึ่งคน */
+export function reminderGroups(s){
+  const ps = s.players || [], per = Number(s.perPerson) || 0, map = new Map();
+  for(const p of unpaidPlayers(s)){
+    const root = payRoot(ps, p);
+    if(!map.has(root)) map.set(root, []);
+    map.get(root).push(String(p.name).trim());
+  }
+  return [...map].map(([root, names]) => ({
+    payer: String(root.name || '').trim() || names[0], payerPaid: !!(root.cash || root.transfer),
+    names, count: names.length, amount: names.length * per,
+  }));
+}
+
 /** 1 วัน = 1 เอกสาร: เอาอันที่มีผู้เล่นมากสุด (เท่ากัน → updatedAt ล่าสุด) · ทิ้งอันที่ไม่มีผู้เล่น
  *  docs = [{id, data}] (data ถอดรหัสแล้ว) */
 export function pickSessions(docs){
@@ -125,39 +140,54 @@ export function planReminders({ sessions, pending, now, cfg }){
   const items = [];
   for(const s of sessions){
     const due = stageDue(s, cfg);
-    const names = unpaidPlayers(s)
-      .filter(p => !pending.has(slipNorm(p.name)))
-      .map(p => String(p.name).trim());
-    if(!names.length) continue;
+    // กลุ่มที่มีใครสักคน (หรือผู้จ่าย) ส่งสลิปรอแอดมินอยู่ → ไม่ตามทั้งกลุ่ม
+    const groups = reminderGroups(s).filter(g => ![g.payer, ...g.names].some(n => pending.has(slipNorm(n))));
+    if(!groups.length) continue;
+    const count = groups.reduce((t, g) => t + g.count, 0);
     for(const stage of ALL_STAGES){
       if(!cfg.stages.has(stage)) continue;
       const target = stage === 'admin' ? cfg.adminUserId : cfg.groupId;
       if(!target) continue;
       if(s.multi && stage !== 'admin') continue;
       if(!(due[stage] <= now && now < due[stage] + cfg.lateMaxMin * 60000)) continue;
-      items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: s.perPerson, names });
+      items.push({ sessionId: s.id, date: s.date, dateDisplay: s.dateDisplay, stage, per: s.perPerson, groups, count });
     }
   }
   return items;
 }
 
-const shown = names => names.slice(0, NAME_CAP);
-const more = names => (names.length > NAME_CAP ? `\n…และอีก ${names.length - NAME_CAP} คน` : '');
+const CAP = 30;
+/** ต่อกลุ่ม: "• ต้นกล้า" · ผู้จ่ายค้าง + เพื่อน "• ต้นกล้า + เอ, บี (รวม 3 คน 360 บาท)" · ผู้จ่ายจ่ายแล้ว "• ต้นกล้า จ่ายให้ เอ (รวม 1 คน 120 บาท)"
+ *  (ในกลุ่ม LINE แสดงชื่อเพื่อนด้วย ตามที่เจ้าของเลือก) */
+function groupLine(g){
+  const friends = g.names.filter(n => n !== g.payer);
+  if(!friends.length) return `• ${g.payer}`;
+  const sum = `รวม ${g.count} คน${g.amount > 0 ? ` ${g.amount} บาท` : ''}`;
+  return g.payerPaid ? `• ${g.payer} จ่ายให้ ${friends.join(', ')} (${sum})`
+                     : `• ${g.payer} + ${friends.join(', ')} (${sum})`;
+}
+const shownGroups = item => item.groups.slice(0, CAP);
+const more = item => {
+  const hidden = item.groups.slice(CAP).reduce((t, g) => t + g.count, 0);
+  return hidden ? `\n…และอีก ${hidden} คน` : '';
+};
 
 export function groupText(item){
-  const ns = shown(item.names);
+  const lines = shownGroups(item).map(groupLine).join('\n');
   if(item.stage === 'g2'){
-    return `☀️ อรุณสวัสดิ์ เตือนค่าตีรอบ ${item.dateDisplay} อีกครั้งนะ\nยังไม่พบยอดของ: ${ns.join(', ')}${more(item.names)}\n` +
+    return `☀️ อรุณสวัสดิ์ เตือนค่าตีรอบ ${item.dateDisplay} อีกครั้งนะ\nยังไม่พบยอดของ:\n${lines}${more(item)}\n` +
       `${item.per > 0 ? `คนละ ${item.per} บาท ` : ''}ส่งสลิปในกลุ่มได้เลย ขอบคุณมาก 🙏`;
   }
-  return `🏸 ขอบคุณที่มาตีรอบ ${item.dateDisplay} นะ\nยังไม่พบยอดโอนของ:\n${ns.map(n => `• ${n}`).join('\n')}${more(item.names)}\n` +
+  return `🏸 ขอบคุณที่มาตีรอบ ${item.dateDisplay} นะ\nยังไม่พบยอดโอนของ:\n${lines}${more(item)}\n` +
     `${item.per > 0 ? `ค่าตีคนละ ${item.per} บาท โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏` : 'โอนแล้วส่งสลิปในกลุ่มได้เลย 🙏'}\n(จ่ายสด/ส่งสลิปแล้ว ไม่ต้องทำอะไรเพิ่ม)`;
 }
 
+/** ข้อความส่วนตัวถึงเจ้าของ: รายชื่อเต็มทุกกลุ่ม + ยอดรวม */
 export function adminText(item, pendingSlipCount, forwardText){
-  const n = item.names.length;
-  let t = `📋 ค้างจ่ายรอบ ${item.dateDisplay}\n${n} คน: ${shown(item.names).join(', ')}${more(item.names)}`;
-  if(item.per > 0) t += `\nรวม ${n * item.per} บาท`;
+  const lines = shownGroups(item).map(g => `${g.payer}: ${g.names.join(', ')}${g.amount > 0 ? ` = ${g.amount} บาท` : ''}`).join('\n');
+  let t = `📋 ค้างจ่ายรอบ ${item.dateDisplay}\n${item.count} คน\n${lines}${more(item)}`;
+  const total = item.groups.reduce((a, g) => a + g.amount, 0);
+  if(total > 0) t += `\nรวม ${total} บาท`;
   t += `\nสลิปรอตรวจในแอป ${pendingSlipCount} ใบ`;
   if(forwardText) t += `\n\nโควตา LINE ไม่พอส่งในกลุ่ม — คัดลอกข้อความนี้ไปส่งเอง:\n${forwardText}`;
   return t;
@@ -199,9 +229,9 @@ export async function runReminders(env, deps){
   const sent = [];
   let quota;                                              // undefined = ยังไม่ถาม
   for(const item of items){
-    const row = result => ({ stage: item.stage, date: item.date, count: item.names.length, result });
+    const row = result => ({ stage: item.stage, date: item.date, count: item.count, result });
     if(cfg.dryRun){
-      console.log('[remind:dry]', item.stage, item.date, item.names.join(', '));   // ชื่อ: Vercel log เท่านั้น
+      console.log('[remind:dry]', item.stage, item.date, item.groups.map(groupLine).join(' | '));   // ชื่อ: Vercel log เท่านั้น
       sent.push(row('dry'));
       continue;
     }
@@ -210,7 +240,7 @@ export async function runReminders(env, deps){
     try{
       claim = await fsCreate(env, fetchFn, REMIND_COLLECTION, docId, {
         sessionId: item.sessionId, stage: item.stage, date: item.date,
-        count: item.names.length, createdAt: new Date(now), result: 'claimed',
+        count: item.count, createdAt: new Date(now), result: 'claimed',
       });
     }catch(e){ sent.push(row('error:claim')); continue; }
     if(claim === 'exists'){ sent.push(row('exists')); continue; }

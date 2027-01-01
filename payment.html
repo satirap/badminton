@@ -1571,6 +1571,8 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 .slip-perm{display:none;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:700;word-break:break-all}
 .slip-actions button[data-act=cash]{color:var(--ink)}
 .bill-lock-btn{margin-top:8px;font:inherit;font-size:13px;font-weight:700;padding:8px 12px;border-radius:10px;cursor:pointer;border:1.5px solid var(--border);background:transparent;color:var(--ink)}
+.pc-payer-btn{border:0;background:transparent;font-size:16px;cursor:pointer;padding:2px 6px}
+.pc-payer-info{font-size:12px;color:var(--mute);margin:2px 0 6px 34px}
 .slip-empty{text-align:center;color:var(--mute);font-size:14px;padding:30px 0}
 </style>
 </head>
@@ -1806,7 +1808,7 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.5.0 · build 2027-01-01 06:13 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.6.0 · build 2027-01-01 06:20 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2254,6 +2256,23 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
   </div>
 </div>
 
+<div class="vm-overlay" id="payer-modal" style="display:none" onclick="if(event.target===this)closePayerModal()">
+  <div class="vm-panel">
+    <div class="vm-head">
+      <div><div class="vm-title" id="pm-title">👤</div><div class="vm-sub">ใครจ่ายให้คนนี้ (เฉพาะแอดมินเห็น)</div></div>
+      <button class="vm-close" onclick="closePayerModal()" aria-label="ปิด">✕</button>
+    </div>
+    <div class="vm-body">
+      <div class="slip-hint">ชื่อที่ใช้เรียก/จับคู่สลิป</div>
+      <input id="pm-name" maxlength="30" style="width:100%;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--border);margin-top:6px"/>
+      <div class="slip-hint" style="margin-top:14px">ใครจ่ายให้คนนี้</div>
+      <div class="slip-chips" id="pm-chips" onclick="onPayerChipClick(event)"></div>
+      <div class="slip-flag" id="pm-hint"></div>
+      <div class="slip-actions"><button class="primary" onclick="savePayerModal()">บันทึก</button><button onclick="closePayerModal()">ยกเลิก</button></div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -2393,8 +2412,8 @@ function thaiDateShort(isoStr){
    SESSION MANAGEMENT
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
-const APP_VERSION = '5.5.0';
-const APP_BUILD = '2027-01-01 06:13';
+const APP_VERSION = '5.6.0';
+const APP_BUILD = '2027-01-01 06:20';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -2860,7 +2879,7 @@ function mergeRemoteIntoSessionInner(d){
   }
   // ✅ Snapshot players ก่อน merge → ใช้เปรียบเทียบใน smartRerenderPlayers
   const prevPlayers = (session.players || []).map(p => ({
-    id: p.id, cash: !!p.cash, transfer: !!p.transfer
+    id: p.id, cash: !!p.cash, transfer: !!p.transfer, payerId: p.payerId || '', name: p.name
   }));
   // player list — main reason สำหรับ multi-user
   if(Array.isArray(d.players)){
@@ -2952,6 +2971,7 @@ function smartRerenderPlayers(prevPlayers){
   // เลข + ลำดับเหมือนเดิม → update เฉพาะ state ที่เปลี่ยน
   for(let i = 0; i < cur.length; i++){
     const p = cur[i], q = prev[i];
+    if((p.payerId || '') !== q.payerId || p.name !== q.name){ renderTable(); return; }   // เปลี่ยนจากอีกเครื่อง
     if(p.cash !== q.cash || p.transfer !== q.transfer){
       updatePlayerCardUI(p.id); // surgical: แค่ toggle class ของ card นี้
     }
@@ -3218,6 +3238,7 @@ function addPlayer(name){
 function deletePlayer(id){
   // ✅ Track deleted ID — กัน conservative merge เอา player กลับมา (multi-user safe)
   trackDeletedPlayerId(id);
+  session.players.forEach(x => { if(x.payerId === id) delete x.payerId; });   // คนที่ถูกจ่ายให้กลับไปจ่ายเอง
   session.players = session.players.filter(p => p.id !== id);
   syncHeadcountInput();
   saveDraft();
@@ -3266,8 +3287,10 @@ function renderTable(){
       <div class="pc-head">
         <div class="pc-num">${i+1}</div>
         <div class="pc-name">${escHtml(p.name)}</div>
+        ${_adminMode ? `<button class="pc-payer-btn admin-only-inline" onclick="openPayerModal('${p.id}')" title="ใครจ่ายให้">👤</button>` : ''}
         <div class="pc-amt">${fmtBaht(share)}<small>฿</small></div>
       </div>
+      ${_adminMode ? `<div class="pc-payer-info">${payerInfoHtml(p)}</div>` : ''}
       <div class="pc-pay-row">
         <button class="pay-btn-big cash ${p.cash?'on':''}" onclick="togglePay('${p.id}','cash')">
           <span class="ic">💵</span><span>เงินสด</span>
@@ -3278,6 +3301,76 @@ function renderTable(){
       </div>
     </div>`;
   }).join('');
+}
+
+/** "จ่ายโดย X" / "รวม N คน" / "โอนรวมกับ …" — เฉพาะแอดมินเท่านั้น (ไม่ render ให้สมาชิกทั่วไปเลย)
+ *  หมายเหตุ: เป็นการซ่อนที่หน้าจอเท่านั้น — Firestore ยังอ่านได้สาธารณะ (ดู README หัวข้อความปลอดภัย) */
+function payerInfoHtml(p){
+  if(!_adminMode || !session) return '';
+  const ps = session.players, root = payRoot(ps, p), out = [];
+  if(root !== p) out.push(`<div>👤 จ่ายโดย ${escHtml(root.name)}</div>`);
+  else {
+    const group = payGroup(ps, p);
+    if(group.length > 1){
+      const late = group.filter(x => x !== p && !x.cash && !x.transfer).map(x => escHtml(x.name));
+      out.push(`<div>รวม ${group.length} คน · ${fmtBaht(getEffectivePrice() * group.length)}฿${late.length ? ' · ค้าง: ' + late.join(', ') : ''}</div>`);
+    }
+  }
+  if(p.transfer && p.slipRef){
+    const mates = ps.filter(x => x !== p && x.transfer && x.slipRef === p.slipRef).map(x => escHtml(x.name));
+    if(mates.length) out.push(`<div>🧾 โอนรวมกับ ${mates.join(', ')}</div>`);
+  }
+  return out.join('');
+}
+
+function refreshPayerInfo(){
+  document.querySelectorAll('.player-card[data-player-id]').forEach(card => {
+    const box = card.querySelector('.pc-payer-info');
+    const p = session.players.find(x => x.id === card.dataset.playerId);
+    if(box && p) box.innerHTML = payerInfoHtml(p);
+  });
+}
+
+/* ── 👤 ใครจ่ายให้ (admin) ── */
+let _pmPid = null, _pmChosen = '';
+function openPayerModal(pid){
+  if(!_adminMode) return;
+  const p = session.players.find(x => x.id === pid);
+  if(!p) return;
+  _pmPid = pid; _pmChosen = p.payerId && payRoot(session.players, p) !== p ? p.payerId : '';
+  document.getElementById('pm-title').textContent = '👤 ' + p.name;
+  document.getElementById('pm-name').value = p.name;
+  renderPayerChips();
+  document.getElementById('payer-modal').style.display = 'flex';
+}
+function renderPayerChips(){
+  const p = session.players.find(x => x.id === _pmPid);
+  if(!p) return;
+  const hasDeps = session.players.some(x => x.payerId === p.id && x.id !== p.id);
+  const box = document.getElementById('pm-chips');
+  box.innerHTML = `<button class="slip-chip ${_pmChosen ? '' : 'on'}" data-pm="" ${hasDeps ? 'disabled' : ''}>จ่ายเอง</button>` +
+    session.players.filter(x => x.id !== p.id && !x.payerId).map(x =>
+      `<button class="slip-chip ${_pmChosen === x.id ? 'on' : ''}" data-pm="${escHtml(x.id)}" ${hasDeps ? 'disabled' : ''}>${escHtml(x.name)}</button>`).join('');
+  document.getElementById('pm-hint').textContent = hasDeps ? `${p.name} จ่ายให้คนอื่นอยู่ — ย้ายคนเหล่านั้นก่อน` : '';
+}
+function onPayerChipClick(ev){
+  const b = ev.target.closest('button[data-pm]');
+  if(!b || b.disabled) return;
+  _pmChosen = b.dataset.pm;
+  renderPayerChips();
+}
+function closePayerModal(){ document.getElementById('payer-modal').style.display = 'none'; _pmPid = null; }
+function savePayerModal(){
+  const p = session.players.find(x => x.id === _pmPid);
+  if(!p){ closePayerModal(); return; }
+  const name = document.getElementById('pm-name').value.trim();
+  if(!name || name.length > 30){ toast('ชื่อต้องยาว 1-30 ตัวอักษร'); return; }
+  if(session.players.some(x => x.id !== p.id && String(x.name).toLowerCase() === name.toLowerCase())){ toast('มีชื่อนี้แล้ว'); return; }
+  p.name = name;
+  if(_pmChosen) p.payerId = _pmChosen; else delete p.payerId;
+  trackPaymentToggle(p.id, p.cash, p.transfer);
+  closePayerModal();
+  renderTable(); renderPlayerListMini(); renderSummary(); saveDraft(); flushSyncNow();
 }
 
 /** ✅ Surgical update — แค่ toggle class แทนการ rebuild DOM ทั้งหมด */
@@ -3300,6 +3393,7 @@ function updatePlayerCardUI(playerId){
   // อัปเดต transfer button
   const transferBtn = card.querySelector('.pay-btn-big.transfer');
   if(transferBtn) transferBtn.classList.toggle('on', !!p.transfer);
+  refreshPayerInfo();   // ยอดรวมกลุ่ม/โอนรวมกับ ของการ์ดอื่นอาจเปลี่ยน
 }
 
 /** ✅ Surgical update — อัปเดตยอดเงินของทุก player (ใช้เมื่อ court hours / cost เปลี่ยน) */
@@ -4283,6 +4377,16 @@ function isoDaysAgo(n){
 const slipCurId = () => (session && (session.id || editingId)) || '__local';
 const sessionStartMs = iso => Date.parse(`${iso}T00:00:00+07:00`);
 
+/** คนที่จ่ายให้ p (ไม่มี/ไม่ถูกต้อง = จ่ายเอง) · ชั้นเดียว: คนที่ถูกจ่ายให้ไม่เป็นผู้จ่ายของคนอื่น (keep in sync กับ linebot/lib/core.js) */
+function payRoot(players, p){
+  const r = p && p.payerId ? players.find(x => x && x.id === p.payerId && !x.payerId) : null;
+  return r || p;
+}
+/** ผู้จ่าย + ทุกคนที่ผู้จ่ายคนนี้จ่ายให้ (ในรอบเดียวกัน) */
+function payGroup(players, root){
+  return players.filter(x => x && payRoot(players, x) === root);
+}
+
 /** ทุกรอบที่สลิปอาจจ่ายให้ได้ พร้อมรายชื่อค้างจ่าย (รอบปัจจุบันใช้ข้อมูลในเครื่อง ส่วนรอบอื่นอ่านจาก cloud) */
 function slipCandidates(){
   const curId = slipCurId();
@@ -4324,37 +4428,52 @@ function slipAnalyze(s){
     return (ratio !== null && ratio >= 1 && Math.abs(ratio - Math.round(ratio)) < 1e-9) ? Math.round(ratio) : null;
   };
   const strong = p => known.has(slipNorm(p.name));          // ชื่อเต็มตรงที่เคยจำ → ติ๊กอัตโนมัติได้ · คำแรกอย่างเดียว = ข้อเสนอ
+  // กลุ่มผู้จ่าย: ชื่อที่ตรง (รวมคนที่จ่ายแล้ว — ผู้จ่ายที่จ่ายเองแล้วยังจ่ายให้เพื่อนทีหลังได้) → ผู้จ่ายของเขา → คนในกลุ่มที่ยังค้าง
+  const G = [];
+  let hitAny = false;
+  for(const c of eligible){
+    const hit = c.players.filter(p => slipNameMatches(known, p));
+    if(hit.length) hitAny = true;
+    const roots = [...new Set(hit.map(p => payRoot(c.players, p)))];
+    for(const root of roots){
+      const due = payGroup(c.players, root).filter(p => !p.cash && !p.transfer);
+      if(due.length) G.push({ c, root, due, hit: hit.filter(p => payRoot(c.players, p) === root) });
+    }
+  }
+  const dueKeys = new Set(G.flatMap(g => g.due.map(p => g.c.sid + '|' + p.id)));
   let cands = eligible.filter(c => c.unpaid.length).map(c => ({
-    c, n: nOf(c.per), suggest: c.unpaid.filter(p => slipNameMatches(known, p)) }));
-  let how = cands.some(x => x.suggest.length) ? 'alias' : '';
+    c, n: nOf(c.per), suggest: c.unpaid.filter(p => dueKeys.has(c.sid + '|' + p.id)) }));
+  let how = G.length ? 'alias' : '';
   if(!how && s.lineName){
     const ln = slipNorm(s.lineName);
     const m = ln ? cands.flatMap(x => x.c.unpaid.filter(p => slipNameKeys(p.name).includes(ln)).map(p => ({ x, p }))) : [];
     if(m.length === 1){ m[0].x.suggest = [m[0].p]; how = 'line'; }
   }
   const matches = how === 'alias'
-    ? cands.flatMap(x => x.suggest.map(p => ({ sid: x.c.sid, pid: p.id, name: p.name }))) : [];
+    ? G.flatMap(g => g.due.map(p => ({ sid: g.c.sid, pid: p.id, name: p.name }))) : [];
   cands.sort((a, b) => (b.suggest.length ? 1 : 0) - (a.suggest.length ? 1 : 0) ||
     (a.c.date < b.c.date ? 1 : a.c.date > b.c.date ? -1 : 0));
 
   const cashMatch = amt !== null && amt > 0 ? eligible.filter(c => c.cashTotal === amt) : [];
-  const alreadyPaidHint = !matches.length && known.size > 0 &&
-    eligible.some(c => c.players.some(p => slipNameMatches(known, p)));
+  const alreadyPaidHint = hitAny && G.length === 0;         // ทุกคนที่ผู้โอนนี้จ่ายให้ จ่ายแล้วหมด → อาจโอนซ้ำ
 
-  let autoTarget = null;
-  if(matches.length === 1){
-    const t = cands.find(x => x.c.sid === matches[0].sid).c;
-    const tp = t.unpaid.find(p => p.id === matches[0].pid);
+  // ติ๊กอัตโนมัติ: กลุ่มผู้จ่ายเดียวในรอบเดียว + ยอด = ค่าตีคนละ × คนค้างทั้งกลุ่มพอดี + ชื่อเต็มตรงทุกชื่อ
+  // (ยอดอื่น/หลายกลุ่ม/ค้างสองรอบ → แอดมินเลือกเอง · ไม่ติ๊กบางส่วน)
+  let autoTargets = null, groupMismatch = null;
+  if(G.length === 1){
+    const g = G[0], t = g.c;
+    const expected = t.per * g.due.length;
+    if(amt !== null && amt !== expected) groupMismatch = { root: g.root.name, n: g.due.length, total: expected };
     const slipMs = (slipTime(s) || new Date()).getTime();
     const young = t.status !== 'complete' || (slipMs - (t.completedMs || sessionStartMs(t.date))) < SLIP_AUTO_MAX_AGE_MS;
-    if(young && strong(tp) && _slipAliasesLoaded && _slipSessionsLoaded && how === 'alias' && t.per > 0 && amt === t.per
+    if(young && g.hit.every(strong) && _slipAliasesLoaded && _slipSessionsLoaded && how === 'alias' && t.per > 0 && amt === expected
        && s.verified === true && s.receiverOk !== false && !s.providerDup && !cashCollector
        && (!t.isCurrent || !!(session.id || editingId))){
-      autoTarget = { sid: t.sid, pid: matches[0].pid };
+      autoTargets = g.due.map(p => ({ sid: t.sid, pid: p.id }));
     }
   }
-  return { amt, cands, matches, how, cashCollector, cashMatch, alreadyPaidHint,
-           auto: !!autoTarget, autoTarget };
+  return { amt, cands, matches, how, cashCollector, cashMatch, alreadyPaidHint, groupMismatch,
+           auto: !!autoTargets, autoTargets };
 }
 
 /** โหลดรอบย้อนหลัง (อ่านอย่างเดียว) ไว้จับคู่สลิปที่โอนช้า */
@@ -4443,7 +4562,7 @@ async function slipRunAuto(){
   for(const s of _slips.slice()){
     if(_slipBusy.has(s.id)) continue;
     const a = slipAnalyze(s);           // คำนวณใหม่ทุกใบ เพราะรายชื่อค้างจ่ายเปลี่ยนหลังติ๊ก
-    if(a.auto) await slipApply(s, [a.autoTarget], true);
+    if(a.auto) await slipApply(s, a.autoTargets, true);
   }
 }
 
@@ -4530,6 +4649,7 @@ async function slipApplyNow(s, picks, isAuto){
       trackPaymentToggle(p.id, false, true);
       updatePlayerCardUI(p.id);
     });
+    if(curPlayers.length > 1) renderTable();              // ให้ "🧾 โอนรวมกับ …" ของทุกการ์ดอัปเดตพร้อมกัน
     for(const [sid, v] of patched){
       const old = _slipSessions.get(sid);
       if(old) _slipSessions.set(sid, { ...old, players: v.players });
@@ -4721,6 +4841,7 @@ function renderSlipModal(){
     if(!a.matches.length && a.how !== 'line' && a.cands.length && !a.alreadyPaidHint)
       flags.push(['', 'ยังไม่รู้จักผู้โอนคนนี้ — เลือกชื่อ รอบหน้าระบบจำได้']);
     if(a.matches.length > 1) flags.push(['', 'ผู้โอนนี้ค้างมากกว่า 1 รายการ — เลือกเอง']);
+    if(a.groupMismatch) flags.push(['', `ยอดไม่ตรงกับกลุ่มของ ${a.groupMismatch.root} (${a.groupMismatch.n} คน = ${fmtBaht(a.groupMismatch.total)}฿) — เลือกเอง`]);
     if(a.cashCollector) flags.push(['', 'ผู้โอนนี้เคยโอน "เงินสดรวม" — ไม่ติ๊กอัตโนมัติ']);
     a.cashMatch.forEach(c => flags.push(['', `ยอดตรงกับเงินสดที่ติ๊กไว้ในรอบ ${c.dateDisplay} (${Math.round(c.cashTotal / (c.per || 1))} คน)`]));
     if(a.alreadyPaidHint) flags.push(['bad', 'คนที่ผู้โอนนี้มักจ่ายให้ จ่ายแล้วทุกคน — อาจโอนซ้ำ']);
@@ -4732,7 +4853,7 @@ function renderSlipModal(){
     const sections = a.cands.map(x => {
       const chips = x.c.unpaid.map(p => {
         const key = slipPickKey(x.c.sid, p.id);
-        return `<button class="slip-chip ${picks.has(key) ? 'on' : ''}" data-act="pick" data-sid="${escHtml(x.c.sid)}" data-pid="${escHtml(p.id)}" ${busy ? 'disabled' : ''}>${escHtml(p.name)}</button>`;
+        return `<button class="slip-chip ${picks.has(key) ? 'on' : ''}" data-act="pick" data-sid="${escHtml(x.c.sid)}" data-pid="${escHtml(p.id)}" ${busy ? 'disabled' : ''}>${escHtml(p.name)}${(() => { const r = payRoot(x.c.players, p); return r !== p ? ` (จ่ายโดย ${escHtml(r.name)})` : ''; })()}</button>`;
       }).join('');
       return `<div class="slip-sess" data-sid="${escHtml(x.c.sid)}">
         <div class="slip-sess-head">รอบ ${escHtml(x.c.dateDisplay)}${x.c.status === 'complete' ? ' (จบแล้ว)' : ''} · คนละ ${fmtBaht(x.c.per)}฿ · ค้าง ${x.c.unpaid.length}</div>
@@ -4828,6 +4949,7 @@ function applyAdminMode(){
     btn.title = _adminMode ? 'Admin Mode: เปิด (กดเพื่อล็อก)' : 'Admin Mode: ปิด (กดเพื่อปลดล็อก)';
     btn.classList.toggle('unlocked', _adminMode);
   }
+  if(session && session.players) renderTable();   // แสดง/ซ่อน 👤 จ่ายโดย ตามโหมด (ไม่ render ให้ผู้ที่ไม่ใช่แอดมิน)
   // Re-render visible views ที่มี admin-only elements
   const vh = document.getElementById('view-history');
   const vp = document.getElementById('view-pool');
