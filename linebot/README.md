@@ -68,6 +68,9 @@ payment.html (admin mode)
 | `RECEIVER_MATCH` | คำที่ต้องพบในผู้รับ คั่นด้วย `,` — ชื่อ (เช่น ชื่อจริงเจ้าของบัญชี) หรือเลขท้ายบัญชี (เช่น `2960`) | แนะนำ |
 | `LINE_GROUP_ID` | Group ID ของกลุ่มก๊วน (ได้จากขั้นที่ 5) · **ไม่ตั้ง = bot ไม่รับสลิปจากกลุ่มไหนเลย** (ยังตอบ Group ID ตอนถูกเชิญเข้ากลุ่มอยู่) | ✅ |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | ดู "ลำดับ go-live" ด้านล่าง · **ไม่ตั้ง = bot เก็บชื่อผู้โอนแบบปิดบางส่วน** (ดู "ชื่อผู้โอนถูกปิดบาง") | |
+| `LINE_LOGIN_CHANNEL_ID` | Channel ID ของ LINE Login channel ที่เป็นเจ้าของ LIFF ของ `payment.html` (ใช้โดย `/api/auth`) | ✅ (5.7) |
+| `ALLOWED_ORIGIN` | origin ที่เรียก `/api/auth` ได้ · ค่าเริ่มต้น `https://satirap.github.io` (ไม่ต้องตั้ง) | |
+| `SLIP_MASK_NAMES` | `1` = เก็บชื่อผู้โอนแบบปิดบางแม้มี service account (ใช้ช่วง go-live ก่อน publish rules แล้วลบออก) | |
 | `REPLY_MODE` | `all` ตอบทุกสลิป (ค่าเริ่มต้น) · `problems` ตอบเฉพาะที่มีปัญหา · `off` ไม่ตอบ | |
 
 ### 4. ผูก Webhook
@@ -80,7 +83,7 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 
 ### 6. ทดสอบ
 1. ส่งสลิปจริง 1 ใบในกลุ่ม → bot ตอบ `✅ รับสลิป … บาท`
-2. เปิด `payment.html` → ปลดล็อก admin → แท็บรับเงิน → เห็น "🧾 สลิปรอแอดมินตรวจ"
+2. เปิด `payment.html` → 🔒 เข้าสู่ระบบแอดมิน → แท็บรับเงิน → เห็น "🧾 สลิปรอแอดมินตรวจ"
 3. ส่งสลิปเดิมซ้ำ → bot ตอบว่าเคยส่งแล้ว
 4. ส่งรูปทั่วไป → bot ต้องเงียบ
 
@@ -151,7 +154,7 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 และเลือก "ใครจ่ายให้คนนี้" (ไม่เลือก = จ่ายเอง) · ชั้นเดียว: คนที่ถูกจ่ายให้เป็นผู้จ่ายของคนอื่นไม่ได้ และผู้จ่ายที่มีคนในความดูแลต้องย้ายคนเหล่านั้นก่อน
 - ข้อมูลอยู่ในฟิลด์ `payerId` ของแต่ละคนใน `players` (ไม่มีฟิลด์/คอลเลกชันใหม่ · เอกสารเก่าไม่มี = จ่ายเอง · กองกลางคิดเหมือนเดิม)
 - **แสดงเฉพาะในโหมดแอดมิน** "จ่ายโดย X", "รวม N คน · ยอด", "โอนรวมกับ …" สมาชิกทั่วไปไม่เห็นบนหน้าเว็บ
-  **ไม่ใช่ความลับ:** แค่ไม่แสดงบนหน้าสมาชิก — `payerId` อยู่ใน `payment_sessions` ที่ทุกคนที่ login anonymous (หรือทุกคน ถ้ายังไม่ publish rules) อ่านได้ · รหัส admin อยู่ใน source ·
+  **ไม่ใช่ความลับ:** แค่ไม่แสดงบนหน้าสมาชิก — `payerId` อยู่ใน `payment_sessions` · รอบที่เปิดอยู่อ่านได้ทุกคน · รอบที่จบแล้วเฉพาะแอดมิน ·
   และข้อความเตือนในกลุ่ม LINE แสดงชื่อเพื่อนที่ผู้จ่ายดูแล
 - สลิปของเพื่อนที่จ่ายแล้ว ไม่ติ๊กผู้จ่ายที่ยังค้าง — ขึ้นเตือน "อาจโอนซ้ำ" แทน
 - สลิป: ยอด = ค่าตีคนละ × จำนวนคนค้างของทั้งกลุ่มพอดี และชื่อเต็มผู้โอนตรง → ติ๊กทั้งกลุ่มพร้อมกัน · ยอดอื่น/หลายกลุ่ม/ค้างสองรอบ → แอดมินเลือกเอง (ไม่ติ๊กบางส่วน) ·
@@ -166,46 +169,115 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 ปุ่มใต้ "ราคาที่จะแจ้ง": ล็อกราคา/คน หลังล็อกคนที่เพิ่มทีหลังจ่ายเท่าเดิม ส่วนเกินเข้ากองกลางผ่านสูตรเดิม
 (ไม่มีการเขียนกองกลางเพิ่ม) · ถ้าต้นทุนขึ้นจนส่วนเกินติดลบ จะบันทึกเป็น 0 ส่วนที่ขาดไม่ถูกติดตาม · กดอีกครั้งเพื่อปลดล็อก
 
-## ความปลอดภัย (เตรียมไว้ — ยังไม่เปิดใช้)
+## ความปลอดภัย (5.7.0)
 
-5.5.0 มีของเตรียมให้ **แต่ยังไม่เปลี่ยน Firestore rules** ทุกอย่างทำงานเหมือนเดิมจนกว่าเจ้าของจะทำตามขั้นตอนด้านล่าง
-- `payment.html` login แบบ anonymous (ถ้าล้มเหลวก็ทำงานต่อ) · ท้ายหน้าต่างสลิปมี `เครื่องนี้: <uid>`
-- bot ใช้ service account ได้ถ้าตั้ง `GOOGLE_SERVICE_ACCOUNT_JSON` (ไม่ตั้ง = ใช้ `FIREBASE_API_KEY` เหมือนเดิม · log `[fs] auth=sa|apikey`)
-- ไฟล์ `firestore.rules` ที่ root ของ repo (ยังไม่ publish)
+แอดมินและคนเก็บเงิน **login ด้วย LINE** (ปุ่ม 🔒 · ใช้ในแอป LINE ได้เลย) แทนรหัส PIN เดิม · สมาชิกไม่ต้อง login
+`payment.html` ส่ง LINE ID token ให้ `/api/auth` → bot ตรวจกับ LINE → ออก Firebase custom token (uid = `line:<LINE userId>`)
+สิทธิ์อยู่ในเอกสาร `app_admins/{uid}` ที่เจ้าของเพิ่มเองใน console (เก็บเฉพาะ uid ไม่เก็บอีเมล · ไม่มี uid ใน repo) · ตัวบังคับจริงคือ `firestore.rules`
+
+| บทบาท | อ่าน | เขียน |
+|---|---|---|
+| แอดมิน (`role: admin`) | ทุกอย่างของหน้าเก็บเงิน: รอบทั้งหมด กองกลาง สต็อก สลิป | ได้ทั้งหมด (สลิปลบ/สร้างไม่ได้) |
+| คนเก็บเงิน (`role: cashier`) | รอบที่เปิดอยู่ | ติ๊กเงินสด/โอนในรอบที่เปิดอยู่ · จบรอบ/ลบ/เพิ่ม-ลบคนไม่ได้ |
+| สมาชิก (ไม่ login) และคน login LINE ที่ไม่มีใน `app_admins` | รอบที่เปิดอยู่ | ไม่ได้เลย |
+
+ยังมองเห็นได้โดยทุกคน: **รอบที่เปิดอยู่** (ชื่อเล่น ติ๊กจ่าย ราคา และ `players[].payerId` / `slipRef`)
+เพราะสมาชิกอ่านเอกสารนี้ใน LINE โดยไม่ login และ Firestore ซ่อนบางฟิลด์ในเอกสารไม่ได้ · `payerId` ถูกพิมพ์ในข้อความเตือนในกลุ่มอยู่แล้ว ·
+`slipRef` เป็นรหัสสลิป บอกได้แค่ว่าคนกลุ่มนี้โอนรวมกัน ไม่บอกชื่อจริง/ธนาคาร
 
 ข้อจำกัดที่ต้องรู้:
-- anonymous auth **ไม่ได้กันคนตั้งใจ** (ใครก็เรียก `signInAnonymously` ด้วย apiKey สาธารณะได้) แค่กันการอ่านผ่าน REST ด้วย key อย่างเดียว
-- การป้องกันจริงของ `slip_*` คือรายการ `app_admins/{uid}` (uid ผูกกับ storage ของเบราว์เซอร์หนึ่งตัว · ล้างข้อมูลเบราว์เซอร์/LINE in-app browser เสีย storage = ต้องลงทะเบียนเครื่องใหม่)
-- `payment_sessions` (ชื่อเล่น และ `payerId` ว่าใครจ่ายให้ใคร — หน้าเว็บซ่อนจากสมาชิกทั่วไป แต่ข้อมูลดิบอ่านได้) ยังอ่านได้โดยทุกคนที่ login anonymous · หน้า index/admin/pairing/randomize ยังเปิดสาธารณะ · `ADMIN_PIN` ใน source ไม่ใช่ความปลอดภัย
-- **`firestore.rules` ยังเปิดช่องเขียน/ลบ `payment_sessions` ให้ทุกคนที่ login anonymous** (ช่องโหว่ที่รู้และยังไม่ปิด): จะจำกัด `delete` ให้แอดมินไม่ได้
-  เพราะการลบประวัติในแอปใช้รหัส admin ไม่ใช่ `app_admins` (เครื่องแอดมินที่ไม่ได้ลงทะเบียนจะลบไม่ได้) และตรวจรูปแบบ `players[].id` ในกฎไม่ได้ (ไม่มีการวนลูป) ·
-  หน้าเว็บกัน XSS จาก id แล้ว (escape ทุกจุด) · จะปิดจริงต้องย้ายการลบ/แก้ไปใช้ `app_admins` หรือ App Check
-- ทางเลือกที่แรงกว่าในอนาคต: Firebase App Check · LINE Login + custom token
+- ช่องเขียน/ลบ `payment_sessions` ของคนทั่วไป **ปิดแล้ว** (หลัง publish rules)
+- กฎตรวจ element ใน array ไม่ได้: คนเก็บเงินที่ใช้ console ยังแก้ชื่อ/`payerId` ในรอบที่เปิดได้ (ยอมรับ เพราะเจ้าของเป็นคนเลือก)
+- `players` `scores` `config` `play_sessions` (หน้า index/admin/pairing/randomize) ยังเปิดสาธารณะเหมือนเดิม
+
+งานที่ยังค้าง (ยังไม่ทำในรุ่นนี้):
+- **สำรองข้อมูลหลัง go-live:** apiKey สาธารณะจะอ่าน `slip_*` `app_admins` กองกลาง สต็อก และประวัติไม่ได้อีก ต้องมีวิธีสำรองใหม่ (เช่น script ด้วย service account)
+- **`admin.html`** ยังใช้รหัสผ่านที่อยู่ใน source และคอลเลกชันของมันยังเขียนได้สาธารณะ
+- `versions/v2-court-hours-numeric/payment.html` ยังอยู่บน Pages (หลัง publish rules จะอ่านได้แค่รอบที่เปิด เขียนไม่ได้)
+
+## ตั้งค่า LINE Login สำหรับแอดมิน (ทำครั้งเดียว)
+
+1. https://developers.line.biz → Provider เดิม → **LINE Login channel ที่มี LIFF `2009832825-Uo5Kt0iQ`** (ค่า `LIFF_ID` ใน `payment.html`)
+   - Basic settings → คัดลอก **Channel ID** (ควรเป็น `2009832825`) → Vercel env `LINE_LOGIN_CHANNEL_ID` → Redeploy
+   - สถานะ channel ต้องเป็น **Published** (ถ้าเป็น Developing เฉพาะคนใน role ของ channel เท่านั้นที่ login ได้)
+   - แท็บ LIFF → Endpoint URL ต้องเป็น `https://satirap.github.io/badminton/payment.html` · **Scopes ต้องติ๊ก `openid`**
+2. ถ้า Endpoint URL ของ LIFF เดิมไม่ใช่ `payment.html`: LIFF → **Add** → Size `Full` · Endpoint URL ตามข้อบน · Scopes `openid` `profile` (และ `chat_message.write` ถ้าใช้) ·
+   เปิด shareTargetPicker → คัดลอก LIFF ID ใหม่ใส่ `const LIFF_ID` ใน `payment.html` และใช้ Channel ID ของ channel นั้น
+3. Firebase console → **Authentication → Get started** (ไม่ต้องเปิด provider ใด ๆ — custom token ใช้ได้เลย) ·
+   ถ้า Browser API key ถูกจำกัดใน Google Cloud → Credentials ต้องอนุญาต **Identity Toolkit API** และ **Token Service API**
+4. service account ตัวเดียวกับ `GOOGLE_SERVICE_ACCOUNT_JSON` เซ็น token ด้วย key ของตัวเอง จึง **ไม่ต้องเพิ่ม role**
+   (ถ้าทดสอบแล้วพบว่าต้องใช้จริง ให้เจ้าของเพิ่ม role **Service Account Token Creator**)
+5. ใส่ URL ของ bot ใน `payment.html`: `const AUTH_URL = 'https://<โดเมน production ของ bot>/api/auth';`
+   ดูโดเมนที่ Vercel → Project → Settings → Domains · **ต้องเป็นของโปรเจกต์เราเท่านั้น ห้ามเดา** (ID token ของแอดมินถูกส่งไปที่นี่) ·
+   ใน repo เว้นว่างไว้: ถ้าไม่ใส่ แอดมินจะ login ไม่ได้
 
 ## ลำดับ go-live (ห้ามสลับลำดับ)
 
-1. **สำรองข้อมูล** ทุก collection ไป `backups/<timestamp>/` (ตามกฎใน CLAUDE.md) ตรวจจำนวน · ที่ Firestore → Rules **คัดลอกข้อความ rules ปัจจุบันเก็บไว้**
-   (ดูว่ามีวันหมดอายุโหมดทดสอบ `request.time < timestamp.date(...)` หรือไม่ — ถึงวันนั้นทุกคนจะถูกล็อก)
-2. **สร้าง service account:** Google Cloud console (โปรเจกต์ badminton-642a3) → IAM & Admin → Service Accounts → สร้าง `slip-bot`
-   → role **Cloud Datastore User** → Keys → Add key → JSON · **ลบไฟล์ที่ดาวน์โหลดทิ้งหลังวางใน Vercel** (service account ข้าม rules ได้ทั้งหมด เก็บไว้ที่ Vercel ที่เดียว)
-3. **ใส่ Vercel env** `GOOGLE_SERVICE_ACCOUNT_JSON` (วางทั้งก้อน · ติ๊ก Sensitive) → Redeploy → ส่งสลิปทดสอบ → Vercel Logs ต้องเห็น **`[fs] auth=sa`** และ `stored`
-   **ถ้ายังเห็น `auth=apikey` ห้ามไปขั้นต่อไป** — ถ้า publish rules ตอนที่ bot ยังใช้ apiKey, bot จะถูก Firestore ตอบ 403: สลิปไม่ถูกเก็บ
-   (bot จะตอบในกลุ่มว่า "ระบบบันทึกสลิปขัดข้อง แอดมินจะตรวจให้" และ log `[fs] DENIED` — แต่สลิปนั้นต้องให้สมาชิกส่งใหม่)
-4. **เตรียมแอป:** Firebase console → Authentication → Sign-in method → **Anonymous → Enable** · Settings → Authorized domains ต้องมี `satirap.github.io` ·
-   deploy แอปแล้วดู Authentication → Users ว่ามี anonymous users ·
-   ทุกเครื่องแอดมิน: เปิด payment.html → admin mode → เปิดหน้าต่างสลิป → จด `เครื่องนี้: <uid>` → ใน Firestore console สร้างเอกสาร `app_admins/<uid>` ใส่ field `label`
-5. **Publish rules:** Firestore → Rules → วาง `firestore.rules` → ทดสอบใน **Rules Playground**:
-   ไม่ login อ่าน `payment_sessions/x` ต้อง deny · anonymous ต้อง allow · anonymous ที่ไม่ใช่ admin อ่าน `slip_payments/x` ต้อง deny ·
-   uid ที่อยู่ใน `app_admins` ต้อง allow → แล้วกด **Publish**
-6. **ตรวจหลัง publish:** เรียก REST ด้วย apiKey อย่างเดียวต้องได้ 403 · ส่งสลิปทดสอบยังเข้ากล่อง (`auth=sa`) · แอปใช้ได้ 2 เครื่อง · หน้า index/pairing ยังใช้ได้ · รัน dry run ของ reminder
-7. **ย้อนกลับ:** วาง rules เดิมที่เก็บไว้ในขั้น 1
+ทำในวันที่ไม่มีตี ช่วงกลางวัน (สลิปเข้าน้อย) · **ห้ามข้าม "หยุดถ้า"**
+
+**0. เตรียม (ยังไม่เปลี่ยนอะไร)**
+1. **สำรองทุก collection** ไป `backups/<timestamp>/` ตาม CLAUDE.md และตรวจจำนวน: `payment_sessions` `pool_state` `shuttle_stock` `slip_payments` `slip_aliases` `slip_reminders` `app_admins` `players` `scores` `config` `play_sessions`
+   — เป็นการสำรองรอบสุดท้ายที่ apiKey สาธารณะยังอ่านได้
+2. Firestore → Rules → **คัดลอก rules ปัจจุบันเก็บในโฟลเดอร์ backup** · ดูว่ามีวันหมดอายุ `request.time < timestamp.date(...)` ไหม (แท็บ Rules มี version history ด้วย)
+
+**1. Firebase Auth + LINE** — ทำหัวข้อ "ตั้งค่า LINE Login สำหรับแอดมิน" ข้อ 1-4 · Anonymous provider ปิดไว้ (ถ้าเคยเปิด ปิดหรือไม่ก็ได้ rules ไม่รับ)
+
+**2. Vercel env (ใส่ให้ครบก่อน deploy โค้ด)**
+1. ของ 5.5/5.6 ตามตาราง: `LINE_GROUP_ID` (**จำเป็นตั้งแต่ 5.6**) · `RECEIVER_MATCH` · `SLIP_PROVIDER` + `SLIP2GO_SECRET` · `REMIND_SECRET` (≥32 ตัว) · `ADMIN_LINE_USER_ID` · `REMIND_STAGES`
+2. GitHub → Settings → Secrets → Actions: `REMIND_SECRET` และ `REMIND_URL`
+3. service account: Google Cloud console → IAM → Service Accounts → `slip-bot` role **Cloud Datastore User** → JSON key → Vercel `GOOGLE_SERVICE_ACCOUNT_JSON` (Sensitive) → **ลบไฟล์ที่ดาวน์โหลด**
+4. `LINE_LOGIN_CHANNEL_ID` และ `SLIP_MASK_NAMES` = `1`
+
+**3. Deploy 5.7.0 (เว็บ + bot พร้อมกัน · rules เก่ายังใช้อยู่)**
+1. ใส่ `AUTH_URL` (ข้อ 5 ของหัวข้อตั้งค่า) + bump patch ตาม CLAUDE.md → deploy (commit → `main` → push) · ตรวจว่าหน้าจริงแสดงเวอร์ชันใหม่และ hash ตรง
+2. ส่งสลิปทดสอบ: Vercel log ต้องเห็น **`[fs] auth=sa`** + `stored` · ชื่อในเอกสารใหม่ถูกปิดบาง (`สมชาย ใ.`) · **หยุดถ้าเป็น `auth=apikey`** (ห้าม publish rules)
+3. เจ้าของ เปิด `payment.html` ใน LINE → 🔒 → `เข้าสู่ระบบด้วย LINE` → ขึ้น "ยังไม่ได้รับสิทธิ์" พร้อม UID (`line:U…`) → `📋 คัดลอก UID`
+   - **หยุดถ้า login ไม่สำเร็จ:** `auth-api/403` = origin ไม่ตรง · `auth-api/401` = Channel ID ผิด · `auth-api/503` = env ไม่ครบ
+4. Firebase console → Firestore → Data → `+ Start collection` → `app_admins` → Document ID = **UID ที่คัดลอก** → field `role` (string) = `admin` · `label` = ชื่อเรียก → Save
+5. โหลดหน้าใหม่ → เห็น 🔓 + ประวัติโหลดได้ + กล่องสลิปมีสลิปทดสอบ
+6. **แอดมินคนที่ 2:** ทำข้อ 3-5 บนมือถือของเขา (`role` = `admin`) · ถ้ามีคนเก็บเงินแยก ทำเหมือนกันด้วย `role` = `cashier` (เห็น 💵 ติ๊กได้ใน 📥 รับเงิน)
+7. เอกสาร `app_admins` เก่าจาก 5.5 (uid แบบ anonymous) ไม่มีผลแล้ว · เจ้าของลบเองใน console ได้
+8. Reminder dry run: Actions → slip-reminders → Run workflow `dry_run=1` → ดูชื่อใน Vercel log
+
+**4. Publish rules**
+1. Firestore → Rules → วาง `firestore.rules` จาก `main`
+2. **Rules Playground** ต้องได้ตามนี้: ไม่ login `get /payment_sessions/<id รอบเปิด>` Allow · `get <id รอบจบ>` Deny · `delete /payment_sessions/<id>` Deny ·
+   login UID = `line:U…` ของแอดมิน: `get /slip_payments/<id>` Allow, `delete /payment_sessions/<id>` Allow (จำลองเท่านั้น) · UID มั่ว: `get /slip_payments/<id>` Deny ·
+   UID คนเก็บเงิน (ถ้ามี): `update` รอบเปิดเป็น `{status:'complete'}` Deny
+3. **Publish** รอราว 1 นาที
+4. ตรวจด้วย apiKey สาธารณะ (อ่านอย่างเดียว · ตัว DELETE ชี้ id ที่ไม่มีจริง)
+   ```
+   K=<apiKey>; B="https://firestore.googleapis.com/v1/projects/badminton-642a3/databases/(default)/documents"
+   curl -s -o /dev/null -w '%{http_code}\n' "$B/slip_payments?pageSize=1&key=$K"          # 403
+   curl -s -o /dev/null -w '%{http_code}\n' "$B/payment_sessions?pageSize=1&key=$K"       # 403 (ไม่กรอง)
+   curl -s -o /dev/null -w '%{http_code}\n' "$B/pool_state/singleton?key=$K"             # 403
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST "$B:runQuery?key=$K" -H 'content-type: application/json' \
+     -d '{"structuredQuery":{"from":[{"collectionId":"payment_sessions"}],"where":{"fieldFilter":{"field":{"fieldPath":"status"},"op":"EQUAL","value":{"stringValue":"open"}}},"limit":1}}'   # 200
+   curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "$B/payment_sessions/zz_rules_probe_does_not_exist?key=$K"   # 403
+   ```
+   แล้วเช็ก: มือถือสมาชิก (ใน LINE) เห็นรายชื่อ ไม่มี `⚠️` · แอดมินติ๊ก/ลบ/ดูประวัติ กองกลาง สต็อก/กดสลิปได้ · คนเก็บเงินติ๊กได้ · สลิปใหม่ `auth=sa` `stored` · index/pairing ใช้ได้
+5. Vercel: **ลบ `SLIP_MASK_NAMES`** → Redeploy → สลิปทดสอบเก็บชื่อเต็ม (อ่านได้เฉพาะแอดมิน)
+
+**5. ย้อนกลับ (ลำดับสำคัญ: โค้ดเก่าใช้กับ rules ใหม่ไม่ได้)**
+1. **Rules ก่อน:** Firestore → Rules → version history (หรือข้อความจากข้อ 0.2) → Publish · แล้ว **ตั้ง `SLIP_MASK_NAMES=1` และ Redeploy ทันที** (ข้อมูลกลับมาอ่านได้สาธารณะ)
+2. เว็บ/bot เฉพาะเมื่อ 5.7 เองมีปัญหา: บน `main` `git revert` commit ของ 5.7 → push → ตรวจเวอร์ชัน · Vercel → Deployments → ตัวก่อนหน้า → **Instant Rollback**
+   - 5.7 ใช้กับ rules เก่าได้ ปกติย้อนแค่ rules ก็พอ · **ห้าม** ย้อนเว็บไป ≤5.6 ขณะ rules 5.7 ยังใช้อยู่ (แอดมิน PIN จะเขียนไม่ได้)
+3. ข้อมูล: ไม่มีการย้าย/ลบ · backup จากข้อ 0.1 มีไว้ให้เจ้าของกู้เองถ้าจำเป็น
+
+## เทสต์
+
+```
+cd linebot && npm test                      # bot
+node tools/test/payment-slip.pw.mjs         # หน้าเว็บ (fake Firebase)
+cd tools/test/rules && npm i && npm test    # rules + หน้าเว็บกับ emulator (ต้องมี Java · `npm test` รัน payment-slip ให้เองก่อน เพื่อสร้าง payload ของคนเก็บเงิน)
+```
 
 ### ชื่อผู้โอนถูกปิดบาง (ถ้ายังไม่ได้ตั้ง service account)
 
 ระหว่างที่ Firestore ยังอ่านได้สาธารณะ bot ที่ไม่มี `GOOGLE_SERVICE_ACCOUNT_JSON` จะ **ไม่เก็บชื่อเต็มจากธนาคาร** — เก็บเป็น "ชื่อ + ตัวแรกของนามสกุล + ." เช่น `สมชาย ใจดี` → `สมชาย ใ.`
 (ตัดคำนำหน้านาย/นาง/นางสาว/Mr ออก · ชื่อคำเดียวเก็บตามเดิม) · ข้อความตอบในกลุ่มก็ใช้ชื่อที่ปิดบางนี้ · ไม่มี log เพิ่ม
 - ระบบจำผู้โอน (`slip_aliases`) และการจับคู่ยังทำงานด้วยชื่อที่ปิดบางนี้ · คนสองคนที่ชื่อต้นเหมือนกัน นามสกุลขึ้นต้นเหมือนกัน และใช้ธนาคารเดียวกันจะถูกจำเป็นคนเดียวกัน (ตรวจตอนยืนยันทุกครั้ง)
-- ตั้ง service account แล้ว (`auth=sa`) สลิปใหม่เก็บชื่อเต็มเหมือนเดิม — ชื่อที่ระบบจำไว้จากสลิปแบบปิดบางเป็นคนละ key ต้องให้แอดมินเลือกชื่อครั้งแรกอีกรอบต่อผู้โอน
+- ตั้ง service account แล้ว (`auth=sa`) และไม่ได้ตั้ง `SLIP_MASK_NAMES=1` สลิปใหม่เก็บชื่อเต็มเหมือนเดิม — ชื่อที่ระบบจำไว้จากสลิปแบบปิดบางเป็นคนละ key ต้องให้แอดมินเลือกชื่อครั้งแรกอีกรอบต่อผู้โอน
 - สลิปที่เก็บไว้แล้วก่อนหน้านี้ยังมีชื่อเต็มอยู่ใน Firestore — ถ้าห่วง ให้ใช้ปุ่มในแอป/console ตามกฎ "ห้ามลบข้อมูลเอง" (แอดมินจัดการเอง)
 
 ## ข้อจำกัดที่ควรรู้

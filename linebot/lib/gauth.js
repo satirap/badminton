@@ -27,11 +27,10 @@ function parseSa(raw){
   }catch(e){ throw new Error(BAD_SA); }
 }
 
-async function signJwt(sa, now){
+async function signJwt(sa, body, now){
   const iat = Math.floor(now / 1000);
   const head = { alg: 'RS256', typ: 'JWT', kid: sa.private_key_id };
-  const claims = { iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore',
-                   aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600 };
+  const claims = { iss: sa.client_email, ...body, iat, exp: iat + 3600 };
   const input = `${b64urlText(JSON.stringify(head))}.${b64urlText(JSON.stringify(claims))}`;
   let key;
   try{
@@ -48,7 +47,7 @@ export async function getAccessToken(env, fetchFn, now){
   if(!env.GOOGLE_SERVICE_ACCOUNT_JSON) return null;
   if(_cache && _cache.key === env.GOOGLE_SERVICE_ACCOUNT_JSON && _cache.exp > now) return _cache.token;
   const sa = parseSa(env.GOOGLE_SERVICE_ACCOUNT_JSON);
-  const jwt = await signJwt(sa, now);
+  const jwt = await signJwt(sa, { scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token' }, now);
   const res = await fetchFn('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -59,6 +58,13 @@ export async function getAccessToken(env, fetchFn, now){
   _cache = { token: j.access_token, exp: now + (Number(j.expires_in) || 3600) * 1000 - 60000,
              key: env.GOOGLE_SERVICE_ACCOUNT_JSON };
   return _cache.token;
+}
+
+/** Firebase custom token (เซ็นด้วย key ของ service account เอง) — https://firebase.google.com/docs/auth/admin/create-custom-tokens */
+export async function mintCustomToken(env, uid, now){
+  const sa = parseSa(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+  return signJwt(sa, { sub: sa.client_email, uid,
+    aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit' }, now);
 }
 
 /** ใช้ในเทสต์ */

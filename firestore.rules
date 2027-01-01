@@ -1,23 +1,39 @@
-// ⚠️ ยังไม่ได้ deploy — ไฟล์นี้เป็นร่างสำหรับ Firestore → Rules (ขั้นตอน/ข้อจำกัดอยู่ใน linebot/README.md หัวข้อ "ความปลอดภัย")
-// ห้ามใส่ uid/อีเมลในไฟล์นี้ (repo เป็น public) — แอดมินอยู่ในคอลเลกชัน app_admins
+// ⚠️ publish ตามลำดับ go-live ใน linebot/README.md เท่านั้น (ห้าม publish ก่อน bot ขึ้น [fs] auth=sa)
+// ห้ามใส่ uid/อีเมลในไฟล์นี้ (repo เป็น public) — สิทธิ์อยู่ในเอกสาร app_admins/{uid} { role: 'admin' | 'cashier' }
+// uid = 'line:<LINE userId>' จาก custom token ที่ /api/auth ออกให้ (anonymous / provider อื่นไม่มี prefix นี้)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function isAdmin()  { return signedIn() && exists(/databases/$(database)/documents/app_admins/$(request.auth.uid)); }
+    function signedIn() { return request.auth != null && request.auth.uid.matches('line:.*'); }
+    function staffDoc() { return get(/databases/$(database)/documents/app_admins/$(request.auth.uid)); }
+    function role()     { return signedIn() && exists(/databases/$(database)/documents/app_admins/$(request.auth.uid)) ? staffDoc().data.get('role', '') : ''; }
+    function isAdmin()  { return role() == 'admin'; }
 
-    // index/admin/pairing/randomize ยังไม่มี login → เหมือนเดิม (เปิดสาธารณะ)
+    // index/admin/pairing/randomize ไม่มี login → เหมือนเดิม (เปิดสาธารณะ)
     match /players/{id}       { allow read, write: if true; }
     match /scores/{id}        { allow read, write: if true; }
     match /config/{id}        { allow read, write: if true; }
     match /play_sessions/{id} { allow read, write: if true; }
 
-    // payment.html (anonymous auth): กันการอ่านผ่าน REST ด้วย key อย่างเดียว ไม่ได้กันคนตั้งใจ
-    match /payment_sessions/{id} { allow read, write: if signedIn(); }
-    match /pool_state/{id}       { allow read, write: if signedIn(); }
-    match /shuttle_stock/{id}    { allow read, write: if signedIn(); }
+    // รอบที่เปิดอยู่: ทุกคนอ่านได้ (สมาชิกดูใน LINE ไม่ต้อง login) · รอบที่จบแล้ว/ประวัติ: แอดมินเท่านั้น
+    // เขียน: แอดมิน · คนเก็บเงิน (cashier) แก้ได้เฉพาะรอบที่เปิด ห้ามเปลี่ยนสถานะ/วันที่ ห้ามเพิ่ม/ลบคน · ลบ: แอดมิน
+    match /payment_sessions/{id} {
+      allow get:  if resource == null || resource.data.status == 'open' || isAdmin();
+      allow list: if resource.data.status == 'open' || isAdmin();
+      allow create, update: if isAdmin();
+      allow update: if role() == 'cashier'
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'open'
+        && request.resource.data.players is list
+        && request.resource.data.players.size() == resource.data.players.size()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(
+             ['status', 'completedAt', 'date']);
+      allow delete: if isAdmin();
+    }
+    match /pool_state/{id}    { allow read, write: if isAdmin(); }
+    match /shuttle_stock/{id} { allow read, write: if isAdmin(); }
 
-    // ชื่อจริงจากสลิป: เฉพาะเครื่องแอดมินที่ลงทะเบียน · bot ใช้ service account (ข้าม rules)
+    // ชื่อจริงจากสลิป: แอดมินเท่านั้น · bot ใช้ service account (ข้าม rules)
     match /slip_payments/{id} {
       allow read: if isAdmin();
       allow update: if isAdmin() && resource.data.status == 'new'

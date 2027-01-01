@@ -498,7 +498,9 @@ async function handleImage(event, env, deps){
   const transAt = slip && slip.transAt && Number.isFinite(Date.parse(slip.transAt)) ? new Date(slip.transAt) : null;
 
   // Firestore ยังอ่านได้สาธารณะจนกว่า bot จะใช้ service account + publish rules → ไม่เก็บชื่อเต็มจากธนาคารในโหมด API key
-  const senderName = slip ? (env.GOOGLE_SERVICE_ACCOUNT_JSON ? slip.senderName : maskSenderName(slip.senderName)) : '';
+  // ชื่อเต็มเก็บได้เมื่อ bot ใช้ service account และ publish rules แล้ว (เจ้าของลบ SLIP_MASK_NAMES หลัง rules ขึ้น)
+  const maskNames = !env.GOOGLE_SERVICE_ACCOUNT_JSON || env.SLIP_MASK_NAMES === '1';
+  const senderName = slip ? (maskNames ? maskSenderName(slip.senderName) : slip.senderName) : '';
   const created = await fsCreate(env, fetchFn, SLIP_COLLECTION, qr.transRef, {
     transRef:    qr.transRef,
     sendingBank: (slip && slip.sendingBank) || qr.sendingBank,

@@ -1,3 +1,6 @@
 qr-payment-original.png
 backups/
 _test/
+tools/test/rules/node_modules/
+tools/test/rules/package-lock.json
+*-debug.log

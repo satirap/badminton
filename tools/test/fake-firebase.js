@@ -2,8 +2,11 @@
  * ใช้ร่วมกันทั้ง app / firestore / auth (โหลดซ้ำได้ ไม่พัง)
  * ตั้งค่าผ่านตัวแปร window ก่อนโหลดหน้า:
  *   __FAKE_DB        { collection: { docId: data } }  (วันที่ใส่เป็น {__ts: ms})
- *   __FAKE_AUTH      'ok' | 'fail'
+ *   __FAKE_USER      {uid,email} | null  (ผู้ใช้ที่ login ค้างตอนโหลด)
+ *   signInWithCustomToken(t)  → t ต้องขึ้นต้น 'fake-custom:' ตามด้วย uid
+ *   __FAKE_DENY_WRITES ['collection']  → เขียนแล้ว permission-denied · __FAKE_DENY_GET ['collection/id']
  *   __FAKE_ERRORS    { collection: 'permission-denied' }  → onSnapshot ของ collection นั้น error
+ * ทุกการอ่านอยู่ที่ window.__reads · การเรียก auth นับที่ window.__authCalls
  * ทุกการเขียนถูกบันทึกที่ window.__writes = [{op, path, data}] (op: set|update|add|delete|tx.update|tx.set)
  */
 (function(){
@@ -11,6 +14,11 @@
   const DB = {};                                   // path(collection) -> Map(id -> data)
   const listeners = [];                            // {fn}
   window.__writes = [];
+  window.__reads = [];
+  window.__authCalls = { custom: 0, signOut: 0 };
+  const denied = () => Object.assign(new Error('permission-denied'), { code: 'permission-denied' });
+  const checkWrite = cname => { if((window.__FAKE_DENY_WRITES || []).includes(cname)) throw denied(); };
+  const read = (kind, path, extra) => window.__reads.push({ kind, path, ...(extra || {}) });
   let autoId = 0;
 
   class Ts {
@@ -100,30 +108,32 @@
       where: (f, op, v) => query(cname, { ...q, wheres: [...q.wheres, [f, op, v]] }),
       orderBy: (f, dir) => query(cname, { ...q, orders: [...q.orders, [f, dir || 'asc']] }),
       limit: n => query(cname, { ...q, lim: n }),
-      get: async () => { const e = errFor(cname); if(e){ const x = new Error(e); x.code = e; throw x; } return runQuery(cname, q); },
-      onSnapshot: (next, error) => subscribe(cname, () => runQuery(cname, q), next, error),
+      get: async () => { read('query', cname, q); const e = errFor(cname); if(e){ const x = new Error(e); x.code = e; throw x; } return runQuery(cname, q); },
+      onSnapshot: (next, error) => { read('listen', cname, q); return subscribe(cname, () => runQuery(cname, q), next, error); },
     };
   }
   function collectionRef(cname){
     return { ...query(cname, { wheres: [], orders: [], lim: 0 }),
       doc: id => docRef(cname, id || ('auto' + (++autoId))),
-      add: async data => { const id = 'auto' + (++autoId); col(cname).set(id, mergeInto({}, data)); log('add', `${cname}/${id}`, data); notify(); return docRef(cname, id); } };
+      add: async data => { checkWrite(cname); const id = 'auto' + (++autoId); col(cname).set(id, mergeInto({}, data)); log('add', `${cname}/${id}`, data); notify(); return docRef(cname, id); } };
   }
   function docRef(cname, id){
     const path = `${cname}/${id}`;
     return {
       id, path, parent: { id: cname },
-      get: async () => snapDoc(cname, id),
+      get: async () => { read('get', path); if((window.__FAKE_DENY_GET || []).includes(path)) throw denied(); return snapDoc(cname, id); },
       set: async (data, opts) => {
+        checkWrite(cname);
         const cur = opts && opts.merge ? (col(cname).get(id) || {}) : {};
         col(cname).set(id, mergeInto(cur, data)); log('set', path, data, { merge: !!(opts && opts.merge) }); notify();
       },
       update: async data => {
+        checkWrite(cname);
         if(!col(cname).has(id)) throw Object.assign(new Error('not-found'), { code: 'not-found' });
         col(cname).set(id, mergeInto(col(cname).get(id), data)); log('update', path, data); notify();
       },
-      delete: async () => { col(cname).delete(id); log('delete', path, null); notify(); },
-      onSnapshot: (next, error) => subscribe(cname, () => snapDoc(cname, id), next, error),
+      delete: async () => { checkWrite(cname); col(cname).delete(id); log('delete', path, null); notify(); },
+      onSnapshot: (next, error) => { read('listen', path); return subscribe(cname, () => snapDoc(cname, id), next, error); },
     };
   }
   const splitPath = p => { const i = p.lastIndexOf('/'); return [p.slice(0, i), p.slice(i + 1)]; };
@@ -135,8 +145,8 @@
       const pending = [];
       const tx = {
         get: async ref => { const [c, id] = splitPath(ref.path); return snapDoc(c, id); },
-        update: (ref, data) => pending.push(['update', ref, data]),
-        set: (ref, data, opts) => pending.push(['set', ref, data, opts]),
+        update: (ref, data) => { checkWrite(ref.parent.id); pending.push(['update', ref, data]); },
+        set: (ref, data, opts) => { checkWrite(ref.parent.id); pending.push(['set', ref, data, opts]); },
       };
       const out = await fn(tx);
       for(const [op, ref, data, opts] of pending){
@@ -156,15 +166,21 @@
   firestore.FieldValue = { arrayUnion: (...values) => ({ __fv: 'arrayUnion', values: values.map(plainIn) }) };
   firestore.Timestamp = { fromDate: d => new Ts(d.getTime()), now: () => new Ts(Date.now()) };
 
-  let fireUser = null;
-  const auth = () => ({
+  let fireUser = window.__FAKE_USER || null;
+  const authListeners = [];
+  const authNotify = () => setTimeout(() => authListeners.forEach(cb => cb(fireUser)), 0);
+  const authObj = {
     get currentUser(){ return fireUser; },
-    signInAnonymously: async () => {
-      if(window.__FAKE_AUTH === 'fail') throw Object.assign(new Error('admin-restricted-operation'), { code: 'auth/admin-restricted-operation' });
-      fireUser = { uid: 'fake-uid-1', isAnonymous: true };
+    onAuthStateChanged: cb => { authListeners.push(cb); setTimeout(() => cb(fireUser), 0); return () => {}; },
+    signInWithCustomToken: async token => {
+      window.__authCalls.custom++;
+      if(!String(token).startsWith('fake-custom:')) throw Object.assign(new Error('bad token'), { code: 'auth/invalid-custom-token' });
+      fireUser = { uid: token.slice(12) }; authNotify();
       return { user: fireUser };
     },
-  });
+    signOut: async () => { window.__authCalls.signOut++; fireUser = null; authNotify(); },
+  };
+  const auth = () => authObj;
 
   window.firebase = { __fake: true, initializeApp: () => ({}), firestore, auth, apps: [{}] };
   window.__fakeDb = { get: (c, id) => { const d = col(c).get(id); return d === undefined ? undefined : JSON.parse(JSON.stringify(logShape(d))); } };

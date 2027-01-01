@@ -52,6 +52,24 @@ test('S1 with service account: full name stored as before', async () => {
   assert.equal(state.created.fields.senderName.stringValue, 'นางสาว ทดสอบ ใจดี');
 });
 
+for(const [label, withSa, flag, expected] of [
+  ['B1 service account + SLIP_MASK_NAMES=1 -> masked', true, '1', 'ทดสอบ ใ.'],
+  ['B2 service account, no flag -> full name', true, undefined, 'นางสาว ทดสอบ ใจดี'],
+  ['B3 no service account, SLIP_MASK_NAMES=0 -> still masked', false, '0', 'ทดสอบ ใ.'],
+]){
+  test(label, async () => {
+    _resetAuthCache();
+    const env = {};
+    if(withSa) env.GOOGLE_SERVICE_ACCOUNT_JSON = (await makeSaJson()).json;
+    if(flag !== undefined) env.SLIP_MASK_NAMES = flag;
+    const state = {};
+    const f = fakeFetch([...slipFlowRoutes(s2g, state), ['POST', /oauth2\.googleapis\.com\/token/, () => ({ json: { access_token: 't', expires_in: 3600 } })]]);
+    await quiet(() => run(env, f));
+    assert.equal(state.created.fields.senderName.stringValue, expected);
+    assert.equal(state.replies[0], `✅ รับสลิป 120 บาท\nจาก ${expected}`);
+  });
+}
+
 test('S1 alias key is built from the masked form and stays stable (learning + matching keep working)', () => {
   const masked = maskSenderName('นางสาว ทดสอบ ใจดี');
   const k1 = slipKeys({ senderName: masked, sendingBank: '004', lineUserId: 'Utest' });
