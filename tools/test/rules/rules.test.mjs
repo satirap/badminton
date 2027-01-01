@@ -1,6 +1,6 @@
 // เทสต์ firestore.rules กับ emulator (project demo- → ไม่มีทางแตะของจริง) · uid = 'line:<userId>' จาก custom token
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, getDocs, orderBy, limit, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, getDocs, orderBy, limit, writeBatch, serverTimestamp, deleteField } from 'firebase/firestore';
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -273,6 +273,17 @@ test('F3 legacy k=0 reversal is admin only; cashier may get r_* only', async () 
   await assertFails(getDoc(doc(C(), 'payment_sessions/OPEN/ledger/p_p1_1')));
   await assertFails(getDocs(collection(C(), 'payment_sessions/OPEN/ledger')));
   for(const db of [env.unauthenticatedContext().firestore(), as('line:Urandom')]) await assertFails(getDoc(doc(db, 'payment_sessions/OPEN/ledger/r_p1_0')));
+});
+
+test('F4 collect window fields are admin only (cashier may read and tick, never start/stop)', async () => {
+  const ref = doc(C(), 'payment_sessions/OPEN');
+  for(const x of [{ collect: 'on' }, { collect: 'done' }, { collectOnAt: new Date() }, { collectDoneAt: new Date() }, { collectDoneBulk: 'b1' }, { collectBy: 'line:Ucash' }, { collectByLabel: 'c' }])
+    await assertFails(setDoc(ref, { players, ...x }, { merge: true }));
+  await assertSucceeds(updateDoc(doc(A(), 'payment_sessions/OPEN'), { collect: 'on', collectOnAt: new Date(), collectBy: 'line:Uadmin', collectByLabel: 'a' }));
+  await assertFails(updateDoc(ref, { collect: deleteField() }));
+  await assertSucceeds(setDoc(ref, { players, cashCount: 0 }, { merge: true }));   // ติ๊กได้ตามเดิมในรอบที่กำลังเก็บ
+  await assertSucceeds(getDocs(query(collection(A(), 'payment_sessions'), where('collect', '==', 'on'))));
+  await assertFails(updateDoc(doc(as('line:Urandom'), 'payment_sessions/OPEN'), { collect: 'done' }));
 });
 
 test.after(async () => { await env.cleanup(); });

@@ -48,7 +48,7 @@ const P = (name, x = {}) => ({ id: 'p_' + name, name, cash: false, transfer: fal
 const SENDER = 'นางสาว ทดสอบ ใจดี';
 const NKEY = 'n_004_' + NAMES.keys[0][1].n.replace('n_004_', '');           // n_004_<slipNorm(SENDER)>
 const sess = (id, daysAgo, status, players, over = {}) => [id, {
-  date: iso(daysAgo), dateDisplay: `วันที่ ${id}`, status, perPerson: 120, players,
+  date: iso(daysAgo), dateDisplay: `วันที่ ${id}`, status, perPerson: 120, players, collect: 'on',
   cashCount: players.filter(p => p.cash).length, transferCount: 0, createdAt: ts(NOW - daysAgo * 864e5), updatedAt: ts(NOW - daysAgo * 864e5),
   ...(status === 'complete' ? { completedAt: ts(NOW - daysAgo * 864e5) } : {}), ...over }];
 const slip = (id, over = {}) => [id, { transRef: id, amount: 120, senderName: SENDER, sendingBank: '004', verified: true, verifyError: '',
@@ -72,13 +72,13 @@ const LIFF_STUB = `(() => {
     login: a => { sessionStorage.setItem('fake_liff_login', a.redirectUri); sessionStorage.setItem('fake_liff', '1'); location.href = a.redirectUri; },
     logout: () => { window.__liffCalls.logout++; sessionStorage.removeItem('fake_liff'); },
     getIDToken: () => (on() && !o.noIdToken ? 'fake-id-token' : null),
-    getDecodedIDToken: () => (on() ? { exp: Date.now() / 1000 + (o.expired && !sessionStorage.getItem('fake_liff_login') ? -10 : 3600) } : null),
+    getDecodedIDToken: () => (on() ? { exp: Date.now() / 1000 + (o.stale || o.expired && !sessionStorage.getItem('fake_liff_login') ? -10 : 3600) } : null),
     getContext: () => null, isApiAvailable: () => false,
   };
 })();`;
 async function open(db, { errors = {}, admin = true, role = admin ? 'admin' : null, user,
   liff = {}, liffOn = false, authStatus = 200, authUid = userOf('admin').uid,
-  denyWrites, denyGet, draft, legacyPin = false, phone = false } = {}){
+  denyWrites, denyGet, draft, legacyPin = false, phone = false, ls } = {}){
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true } : {});
   const authPosts = [];
   const page = await ctx.newPage();
@@ -96,8 +96,9 @@ async function open(db, { errors = {}, admin = true, role = admin ? 'admin' : nu
       const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' };
       if(route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
       authPosts.push(route.request().postDataJSON());
-      return route.fulfill({ status: authStatus, headers: cors, contentType: 'application/json',
-        body: JSON.stringify(authStatus === 200 ? { token: 'fake-custom:' + authUid } : { error: 'x' }) });
+      const status = Array.isArray(authStatus) ? authStatus[Math.min(authPosts.length, authStatus.length) - 1] : authStatus;
+      return route.fulfill({ status, headers: cors, contentType: 'application/json',
+        body: JSON.stringify(status === 200 ? { token: 'fake-custom:' + authUid } : { error: 'x' }) });
     }
     blocked.push(u.host);
     if(/(^|\.)googleapis\.com$/.test(u.hostname) && !/^fonts\./.test(u.hostname)) forbidden.push(route.request().url());
@@ -112,10 +113,11 @@ async function open(db, { errors = {}, admin = true, role = admin ? 'admin' : nu
     try{
       localStorage.clear();
       if(o.liffOn && !sessionStorage.getItem('fake_liff_init')){ sessionStorage.setItem('fake_liff', '1'); sessionStorage.setItem('fake_liff_init', '1'); }
+      for(const [k, v] of Object.entries(o.ls || {})) localStorage.setItem(k, v);
       if(o.draft) localStorage.setItem('payment_draft', JSON.stringify(o.draft));
       if(o.legacyPin) sessionStorage.setItem('payment_admin_ok', '1');
     }catch(e){}
-  }, { db, errors, who, liff, liffOn, denyWrites, denyGet, draft, legacyPin });
+  }, { db, errors, who, liff, liffOn, denyWrites, denyGet, draft, legacyPin, ls });
   await page.goto(base + '/payment.html');
   await page.waitForFunction(() => document.querySelector('#slip-banner') !== null && typeof session !== 'undefined' && session !== null && _booted);
   page.dialogs = dialogs;
@@ -1001,7 +1003,8 @@ await test('P-A4 not logged in to LINE: liff.login redirect, then the page finis
   await tapLogin(page);
   await wait(page, () => typeof _booted !== 'undefined' && _booted && document.body.classList.contains('admin-mode'));
   eq(page.authPosts, [{ idToken: 'fake-id-token' }]);
-  eq(await page.evaluate(() => sessionStorage.getItem('fake_liff_login')), base + '/payment.html');
+  eq(await page.evaluate(() => sessionStorage.getItem('fake_liff_login')), base + '/payment.html?lineLogin=1');
+  eq(await page.evaluate(() => location.search), '', 'param removed after return');
   eq(await page.evaluate(() => [sessionStorage.getItem('payment_line_login'), window.__authCalls.custom]), [null, 1]);
   ok(!await page.locator('#auth-modal').isVisible(), 'sheet closed');
   await page.close2();
@@ -1721,6 +1724,323 @@ await test('F-U7 buffet wording on the price tab', async () => {
   const page = await openCur(DBB([P('ฟ้าใส')]));
   eq(await page.evaluate(() => [document.getElementById('per-label').textContent, document.getElementById('ov-small').textContent]),
     ['ต้นทุนเฉลี่ย/คน', '(ราคาบุฟเฟต์ · เปลี่ยนที่ ⚙️)']);
+  await page.close2();
+});
+
+/* ════════ 5.8.0 ช่วงเก็บเงิน: เริ่มเก็บเงิน / ปิดรอบ ════════ */
+const shot = async (page, name, opts = {}) => { if(process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, name + '.png'), ...opts }); };
+const cloudOf = (page, id) => page.evaluate(id => window.__fakeDb.get('payment_sessions', id), id);
+const CUR58 = (over = {}, players = [P('ฟ้าใส'), P('ปลาทู', { cash: true }), P('โอ๊ต')]) => sess('CUR', 0, 'open', players,
+  { priceOverride: 120, priceOverrideManual: true, memberEstimate: players.length, courts: [{ name: '3', hours: 1 }], courtRate: 220, shuttlePrice: 75, shuttleCount: 0, collect: undefined, ...over });
+const DB58 = (list, extra = {}) => ({ payment_sessions: obj(list), slip_payments: {}, slip_aliases: {}, ...extra });
+const payTab = page => page.evaluate(() => switchSection('payment'));
+const press = (page, to) => page.locator(`#collect-bar button[data-collect="${to}"]`).click();
+const barText = page => page.locator('#collect-bar').innerText();
+const waitCollect = (page, id, v) => wait(page, ([id, v]) => (window.__fakeDb.get('payment_sessions', id).collect || '') === v && !_collectBusy, [id, v]);
+
+await test('C1 admin: start -> ปิดรอบ (confirms who still owes) -> reopen; field-level writes; จบรอบ label kept; 44px', async () => {
+  const page = await openCur(DB58([CUR58()]), { phone: true });
+  await payTab(page);
+  ok((await barText(page)).includes('ยังไม่เริ่มเก็บเงิน'));
+  const btnOk = async to => ok((await page.locator(`#collect-bar button[data-collect="${to}"]`).boundingBox()).height >= 44, 'tap target ' + to);
+  await btnOk('on'); await shot(page, 'c1-not-started');
+  const before = await cloudOf(page, 'CUR');
+  await press(page, 'on'); await waitCollect(page, 'CUR', 'on');
+  let c = await cloudOf(page, 'CUR');
+  eq([c.collect, !!c.collectOnAt, c.collectBy, c.collectByLabel, c.status], ['on', true, 'line:Uadmin', '', 'open']);
+  eq(c.updatedAt, before.updatedAt, 'updatedAt untouched');
+  let t = await barText(page);
+  ok(t.includes('กำลังเก็บเงิน') && t.includes('ปิดรอบ') && t.includes('บอทหยุดรับสลิป'), t);
+  await btnOk('done'); await shot(page, 'c1-collecting');
+  ok((await page.locator('#btn-complete').innerText()).includes('จบรอบ'), 'จบรอบ unchanged');
+  await page.locator('#btn-complete').scrollIntoViewIfNeeded(); await shot(page, 'c1-collecting-full', { fullPage: true });
+  answer(page, false);
+  await press(page, 'done'); await sleep(400);
+  ok(page.dialogs.at(-1).includes('ค้าง 2 คน') && page.dialogs.at(-1).includes('240'), page.dialogs.at(-1));
+  eq((await cloudOf(page, 'CUR')).collect, 'on', 'cancel keeps collecting');
+  answer(page, true);
+  await press(page, 'done'); await waitCollect(page, 'CUR', 'done');
+  c = await cloudOf(page, 'CUR');
+  eq([!!c.collectDoneAt, c.players.filter(p => p.cash || p.transfer).length], [true, 1], 'nobody ticked by closing');
+  t = await barText(page);
+  ok(t.includes('ปิดรอบแล้ว') && t.includes('เปิดรอบอีกครั้ง'), t);
+  ok(!await page.locator('#unpaid-part').isVisible(), 'no ค้าง count after close');
+  await btnOk('on'); await page.evaluate(() => window.scrollTo(0, 0)); await shot(page, 'c1-closed');
+  await press(page, 'on'); await waitCollect(page, 'CUR', 'on');
+  ok(await page.locator('#unpaid-part').isVisible());
+  // autosave ของรอบไม่ลบสถานะเก็บเงิน
+  await tick(page, 'ฟ้าใส'); await savedCloud(page); await sleep(300);
+  eq((await cloudOf(page, 'CUR')).collect, 'on');
+  ok(!(await rawW(page)).some(w => /pool_state/.test(w.path)));
+  await page.close2();
+});
+
+await test('C2 cashier sees the status only; a member sees nothing; another device closing updates the cashier', async () => {
+  const page = await openCur(DB58([CUR58({ collect: 'on' })]), { role: 'cashier', phone: true });
+  await payTab(page);
+  await wait(page, () => document.getElementById('collect-bar').innerText.includes('กำลังเก็บเงิน'));
+  eq(await page.locator('#collect-bar button').count(), 0);
+  await shot(page, 'c2-cashier');
+  await page.evaluate(() => setCollect('done')); await sleep(300);
+  eq((await cloudOf(page, 'CUR')).collect, 'on', 'cashier cannot close');
+  await page.evaluate(() => db.collection('payment_sessions').doc('CUR').update({ collect: 'done', lastWriterId: 'w_other' }));
+  await wait(page, () => document.getElementById('collect-bar').innerText.includes('ปิดรอบแล้ว'));
+  await page.close2();
+  const m = await openCur(DB58([CUR58({ collect: 'on' })]), { role: null });
+  eq(await m.locator('#collect-bar').evaluate(e => e.style.display), 'none');
+  await m.close2();
+});
+
+await test('C3 complete keeps collecting; history reopens/starts a completed round; closed rounds show no ค้าง', async () => {
+  const page = await openCur(DB58([CUR58({ collect: 'on' }), sess('OLD', 5, 'complete', [P('ส้มโอ')], { collect: 'done' }), sess('NEW', 6, 'complete', [P('ภู')], { collect: undefined })]), { phone: true });
+  await page.evaluate(() => completeSession()); await sleep(300);
+  eq(await page.evaluate(() => { const d = window.__fakeDb.get('payment_sessions', 'CUR'); return [d.status, d.collect]; }), ['complete', 'on'], 'จบรอบ != ปิดรอบ');
+  await page.evaluate(() => switchTab('history'));
+  const card = id => page.locator('.history-card', { hasText: `วันที่ ${id}` });
+  await wait(page, () => document.querySelectorAll('.history-card').length === 3);
+  ok((await card('OLD').innerText()).includes('ปิดรอบแล้ว') && !(await card('OLD').innerText()).includes('ยังไม่จ่าย'), 'no unpaid count on closed');
+  ok((await card('NEW').innerText()).includes('ยังไม่จ่าย 1') || (await card('NEW').innerText()).includes('เริ่มเก็บเงิน'));
+  ok((await card('OLD').locator('.hc-btn.collect').boundingBox()).height >= 44);
+  await sleep(3000); await shot(page, 'c3-history', { fullPage: true });
+  await page.evaluate(() => viewSession('OLD'));
+  await wait(page, () => document.getElementById('vm-sub').textContent.includes('ปิดรอบแล้ว'));
+  ok(!(await page.locator('#vm-body').innerText()).includes('⬜ ค้าง'));
+  await page.evaluate(() => closeViewModal());
+  await card('OLD').locator('.hc-btn.collect').click(); await waitCollect(page, 'OLD', 'on');
+  await card('NEW').locator('.hc-btn.collect').click(); await waitCollect(page, 'NEW', 'on');
+  eq([(await cloudOf(page, 'OLD')).status, (await cloudOf(page, 'NEW')).status], ['complete', 'complete']);
+  await wait(page, () => [...document.querySelectorAll('.hc-btn.collect')].filter(b => b.textContent.includes('ปิดรอบ')).length === 3);
+  answer(page, true);
+  await card('NEW').locator('.hc-btn.collect').click(); await waitCollect(page, 'NEW', 'done');
+  ok(page.dialogs.at(-1).includes('ค้าง 1 คน'), page.dialogs.at(-1));
+  await page.close2();
+});
+
+await test('C4 slip matching: after play + still collecting = auto; not started / closed rounds are not offered', async () => {
+  const db = { payment_sessions: obj([sess('ON', 1, 'complete', [P('ฟ้าใส')]), sess('OFF', 2, 'complete', [P('ฟ้าใส')], { collect: undefined }),
+    sess('DONE', 2, 'open', [P('ฟ้าใส')], { collect: 'done' }), CUR58({}, [P('เอกชัย')])]), slip_payments: obj([slip('C4')]), slip_aliases: ALIAS(['ฟ้าใส']) };
+  const page = await open(db);
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/C4'));
+  eq(txOn(await writes(page), 'slip_payments/C4')[0].data.sessionIds, ['ON']);
+  await page.close2();
+});
+
+await test('C5 current round: before start = manual pick only; after ปิดรอบ it is not offered', async () => {
+  const db = DB58([CUR58({}, [P('ฟ้าใส'), P('โอ๊ต')])], { slip_payments: obj([slip('C5')]), slip_aliases: ALIAS(['ฟ้าใส']) });
+  const page = await openCur(db);
+  await wait(page, () => _slips.length === 1 && _slipAliasesLoaded && _slipSessionsLoaded);
+  await sleep(1300);
+  ok(!(await writes(page)).some(w => w.op === 'tx.update'), 'no auto before start');
+  eq(await page.evaluate(() => slipAnalyze(_slips[0]).cands.map(x => x.c.sid)), ['CUR']);
+  await page.evaluate(() => { session.collect = 'done'; });
+  eq(await page.evaluate(() => slipAnalyze(_slips[0]).cands.length), 0);
+  await page.evaluate(() => { session.collect = ''; });
+  await payTab(page); await press(page, 'on');
+  await wait(page, () => window.__writes.some(w => w.op === 'tx.update' && w.path === 'slip_payments/C5'));   // เริ่มเก็บเงิน -> ติ๊กอัตโนมัติ
+  await page.close2();
+});
+
+await test('C6 a round closed on another device is never ticked from a stale screen', async () => {
+  const db = { payment_sessions: obj([sess('ON', 1, 'complete', [P('ฟ้าใส')]), CUR_OTHER()]), slip_payments: obj([slip('C6', { verified: false })]), slip_aliases: ALIAS(['ฟ้าใส']) };
+  const page = await open(db);
+  await wait(page, () => _slips.length === 1 && _slipSessionsLoaded);
+  await page.evaluate(() => db.collection('payment_sessions').doc('ON').update({ collect: 'done' }));
+  eq(await page.evaluate(() => slipApply(_slips[0], [{ sid: 'ON', pid: 'p_ฟ้าใส' }], false)), false);
+  eq(await page.evaluate(() => [window.__fakeDb.get('slip_payments', 'C6').status, window.__fakeDb.get('payment_sessions', 'ON').players[0].transfer]), ['new', false]);
+  await page.close2();
+});
+
+/* ════════ 5.8.0 ปิดรอบเก่าทั้งหมด ════════ */
+const DAY = (id, date, over = {}) => [id, { date, dateDisplay: `วันที่ ${id}`, status: 'open', perPerson: 120, players: [P('ฟ้าใส'), P('ปลาทู', { cash: true })],
+  totalCount: 2, paidCount: 1, createdAt: ts(NOW - 400 * 864e5), updatedAt: ts(NOW - 400 * 864e5), ...over }];
+const histTab = async page => { await page.evaluate(() => switchTab('history')); await wait(page, () => document.querySelectorAll('.history-card').length > 0); };
+const strip = d => { const { collect, collectDoneAt, collectDoneBulk, collectBy, collectByLabel, lastWriterId, ...rest } = d; return rest; };
+
+await test('B1 bulk close: only rounds before 2027-01-04 not yet done; confirm has count + range; no ticks/ledger/pool; undo = last batch only', async () => {
+  const list = [DAY('A', '2026-11-03', { status: 'complete' }), DAY('B', '2027-01-03', { collect: 'on' }), DAY('EDGE', '2027-01-04'), DAY('LATER', '2027-02-01', { collect: 'on' }),
+    DAY('WAS', '2026-10-01', { collect: 'done' })];
+  const page = await open(DB58(list), { phone: true });
+  await histTab(page);
+  ok(!await page.locator('#bulk-undo-btn').isVisible(), 'nothing to undo yet');
+  const orig = {}; for(const id of ['A', 'B', 'EDGE', 'LATER', 'WAS']) orig[id] = await cloudOf(page, id);
+  await page.evaluate(() => { window.__writes.length = 0; });
+  answer(page, false);
+  await page.locator('#bulk-close-btn').click(); await sleep(400);
+  const q = page.dialogs.at(-1);
+  ok(q.includes('2 รอบ') && q.includes('พ.ย.') && q.includes('ม.ค.'), q);
+  eq(await rawW(page), [], 'cancel writes nothing');
+  answer(page, true);
+  await page.locator('#bulk-close-btn').click(); await waitCollect(page, 'A', 'done');
+  const ws = await rawW(page);
+  eq(ws.map(w => w.path).sort(), ['payment_sessions/A', 'payment_sessions/B']);
+  ok(ws.every(w => w.op === 'update' && Object.keys(w.data).sort().join() === 'collect,collectBy,collectByLabel,collectDoneAt,collectDoneBulk,lastWriterId'), JSON.stringify(ws[0]));
+  const a = await cloudOf(page, 'A');
+  ok(/^b\d+$/.test(a.collectDoneBulk));
+  eq(strip(a), strip(orig.A)); eq([await cloudOf(page, 'EDGE'), await cloudOf(page, 'LATER'), await cloudOf(page, 'WAS')], [orig.EDGE, orig.LATER, orig.WAS]);
+  await page.locator('#bulk-undo-btn').waitFor({ state: 'visible' });
+  await shot(page, 'b1-bulk', { fullPage: true });
+  ok((await page.locator('#bulk-undo-btn').boundingBox()).height >= 44);
+  // เปิดรอบ B ใหม่ -> หลุดจากชุด ยกเลิกไม่แตะ
+  await page.evaluate(() => setCollect('on', 'B')); await waitCollect(page, 'B', 'on');
+  await page.evaluate(() => { window.__writes.length = 0; });
+  await page.locator('#bulk-undo-btn').click(); await waitCollect(page, 'A', '');
+  const u = await rawW(page);
+  eq(u.map(w => w.path), ['payment_sessions/A']);
+  ok(Object.values(u[0].data).every(v => v.__delete), 'field deletes only: ' + JSON.stringify(u[0].data));
+  const a2 = await cloudOf(page, 'A');
+  eq(['collect', 'collectDoneAt', 'collectDoneBulk'].filter(k => k in a2), []);
+  eq([(await cloudOf(page, 'B')).collect, (await cloudOf(page, 'WAS')).collect], ['on', 'done']);
+  await wait(page, () => document.getElementById('bulk-undo-btn').style.display === 'none');
+  await page.close2();
+});
+
+await test('B2 bulk close writes in batches of at most 400; two bulk runs are undone newest first', async () => {
+  const list = Array.from({ length: 450 }, (_, i) => DAY('R' + i, '2026-06-15'));
+  const page = await open(DB58(list));
+  await page.evaluate(() => { window.__writes.length = 0; });
+  await page.evaluate(() => bulkCloseOld());
+  const sizes = Object.values((await rawW(page)).reduce((m, w) => (m[w.batch] = (m[w.batch] || 0) + 1, m), {}));
+  eq(sizes, [400, 50]);
+  await page.evaluate(() => db.collection('payment_sessions').doc('LATE').set({ date: '2026-07-01', players: [], status: 'open' }));
+  await page.evaluate(() => bulkCloseOld());
+  await page.evaluate(() => bulkUndo());
+  eq([(await cloudOf(page, 'LATE')).collect || '', (await cloudOf(page, 'R0')).collect], ['', 'done'], 'only the last batch');
+  await page.evaluate(() => bulkUndo());
+  eq((await cloudOf(page, 'R449')).collect || '', '');
+  await page.close2();
+});
+
+await test('B3 bulk buttons are admin only', async () => {
+  const page = await openCur(DB58([CUR58()]), { role: 'cashier' });
+  await page.evaluate(() => bulkCloseOld()); await sleep(300);
+  eq((await rawW(page)).filter(w => /collect/.test(JSON.stringify(w.data))), []);
+  ok(!await page.locator('#bulk-close-btn').isVisible());
+  await page.close2();
+});
+
+/* ════════ 5.8.0 LINE login ════════ */
+const ADMINDB = () => ({ ...DB57(), app_admins: { 'line:Uadmin': { role: 'admin' } } });
+const isAdminUi = page => wait(page, () => typeof _booted !== 'undefined' && _booted && document.body.classList.contains('admin-mode'));
+const fromLine = async page => { await page.goto(base + '/payment.html?lineLogin=1'); await page.waitForFunction(() => typeof _booted !== 'undefined' && _booted); };
+
+await test('LG1 LINE returns in a new tab (sessionStorage flag lost): the URL param finishes the login, no tap', async () => {
+  const page = await open(ADMINDB(), { role: null, liffOn: true });
+  eq(page.authPosts, [], 'plain URL does not sign in by itself');
+  await fromLine(page); await isAdminUi(page);
+  eq([page.authPosts.length, await page.evaluate(() => [location.search, window.__liffCalls.login.length, sessionStorage.getItem('fake_liff_login')])], [1, ['', 0, null]]);
+  await page.close2();
+});
+
+await test('LG2 stale cached ID token rejected (401): one tap fetches a fresh one and signs in', async () => {
+  const page = await open(ADMINDB(), { role: null, liffOn: true, authStatus: [401, 200] });
+  await tapLogin(page); await isAdminUi(page);
+  eq(page.authPosts.length, 2);
+  await page.close2();
+});
+
+await test('LG3 no redirect loop: token still rejected/expired after returning -> toast, button usable', async () => {
+  for(const opts of [{ authStatus: 401 }, { liff: { stale: true } }]){
+    const page = await open(ADMINDB(), { role: null, liffOn: true, ...opts });
+    await page.evaluate(() => sessionStorage.removeItem('fake_liff_login'));
+    await fromLine(page);
+    await wait(page, () => /ไม่สำเร็จ|ไม่ผ่าน/.test(document.getElementById('toast').textContent));
+    await sleep(500);
+    eq(await page.evaluate(() => [sessionStorage.getItem('fake_liff_login'), document.body.classList.contains('admin-mode')]), [null, false]);
+    ok((await page.locator('#auth-body').innerText()).includes('เข้าสู่ระบบด้วย LINE'));
+    await page.close2();
+  }
+});
+
+await test('LG4 cancelled at LINE (param present, not logged in): no redirect, param removed', async () => {
+  const page = await open(ADMINDB(), { role: null });
+  await fromLine(page); await sleep(500);
+  eq(await page.evaluate(() => [location.search, window.__liffCalls.login.length, sessionStorage.getItem('fake_liff_login')]), ['', 0, null]);
+  await page.close2();
+});
+
+/* iOS Safari: กลับมาแท็บใหม่ = sessionStorage ว่าง · ไม่มี param · localStorage ยังอยู่ · LIFF login แล้ว */
+const INTENT = (ago = 0) => ({ payment_line_intent: String(Date.now() - ago) });
+const noLoop = page => page.evaluate(() => [window.__liffCalls.login.length, sessionStorage.getItem('fake_liff_login'), localStorage.getItem('payment_line_intent')]);
+
+await test('LG5 new tab without flag or URL param, LIFF logged in, login button tapped just before -> one automatic exchange', async () => {
+  const page = await open(ADMINDB(), { role: null, liffOn: true, ls: INTENT() });
+  await isAdminUi(page); await sleep(500);
+  eq([page.authPosts.length, ...await noLoop(page)], [1, 0, null, null]);
+  await page.close2();
+});
+
+await test('LG6 no recent tap (member, or older than 10 min): LIFF login alone never signs in', async () => {
+  for(const ls of [undefined, INTENT(11 * 60e3)]){
+    const page = await open(ADMINDB(), { role: null, liffOn: true, ls });
+    await sleep(800);
+    eq([page.authPosts.length, await page.evaluate(() => [window.__liffCalls.init, document.body.classList.contains('admin-mode')])], [0, [0, false]]);
+    await page.close2();
+  }
+});
+
+await test('LG7 automatic exchange rejected (401) or token expired: tried once, no redirect', async () => {
+  for(const opts of [{ authStatus: 401 }, { liff: { stale: true } }]){
+    const page = await open(ADMINDB(), { role: null, liffOn: true, ls: INTENT(), ...opts });
+    await wait(page, () => /ไม่สำเร็จ|ไม่ผ่าน/.test(document.getElementById('toast').textContent));
+    await sleep(700);
+    eq([page.authPosts.length <= 1, ...await noLoop(page)], [true, 0, null, null]);
+    await page.close2();
+  }
+});
+
+await test('LG8 the tap records the intent before leaving; success and sign-out clear it', async () => {
+  const page = await open(ADMINDB(), { role: null });
+  await page.evaluate(() => { liff.login = () => { window.__intentAtLeave = localStorage.getItem('payment_line_intent'); }; });
+  await tapLogin(page);
+  await wait(page, () => !!window.__intentAtLeave);
+  ok((await page.locator('#auth-body').innerText()).includes('กำลังเข้าสู่ระบบ'), 'no second tap while leaving');
+  await page.close2();
+  const p2 = await open(ADMINDB(), { role: null, liffOn: true });
+  await tapLogin(p2); await isAdminUi(p2);
+  eq(await p2.evaluate(() => localStorage.getItem('payment_line_intent')), null);
+  await p2.evaluate(() => { lineIntent.set(); return signOutAdmin(); });
+  eq(await p2.evaluate(() => localStorage.getItem('payment_line_intent')), null);
+  await p2.close2();
+});
+
+/* ════════ 5.8.0 roster: เลขติดชื่อ · คำคอร์ท/เวลา · ฟอร์มเปล่า ════════ */
+await test('R4 number glued to a name is a person; court/time/money tails and dates are not; duplicate numbers keep both', async () => {
+  const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
+  const one = line => page.evaluate(l => parseRoster(l).names, line);
+  eq(await one('7นก'), ['นก']);
+  eq(await one('20ผึ้ง 23 53 29 01(9)'), ['ผึ้ง 23 53 29 01(9)']);
+  eq(await one('9 Bird ขอไปด้วยครับ'), ['Bird ขอไปด้วยครับ']);
+  eq(await one('3Nok'), ['Nok']); eq(await one('4🐧'), ['🐧']); eq(await one('5เอิร์น 2เกม (มาช้า)'), ['เอิร์น 2เกม (มาช้า)']);
+  for(const l of ['11-13น', '11-13น.', '26/12/69', '❤️(9)คนแรกแจก', '4 คอด', '4คอร์ท', '2 คอท.', '3 Court', '1 สนาม', '5 โมง', '8 ทุ่ม', '18น.', '18 น', '220 บาท', '220฿', '16 คน', '2ชม.', '2 ชั่วโมง', '11:00', '11.00 น.', '2569'])
+    eq(await one(l), [], l);
+  eq(await one('6 คนดี'), ['คนดี']);
+  const dup = await page.evaluate(() => { const x = parseRoster('1. นก\n2. ผึ้ง\n2. ปลา\n3. นก\n4. เมฆ'); return [x.names, rosterGaps(x.nums), x.skipped]; });
+  eq(dup, [['นก', 'ผึ้ง', 'ปลา', 'นก', 'เมฆ'], [], []]);
+  eq(await page.evaluate(() => rosterGaps([1, 2, 3, 2, 4])), [], 'out of order duplicate is not a gap');
+  await page.close2();
+});
+
+await test('R5 blank sign-up form = 0 people, no dialog, old list kept, a filled form pastes right after', async () => {
+  const BLANK = ['🗓️ วันที่ (4) มกราคม 70', '⏰ เวลา 11:00 - 13:00 น.', '📍 คอร์ท สนามสมมติ สาย 9', 'คอร์ทที่', '4 คอด', '💸 ค่าสนาม + ค่าลูก → หารเท่า [ปัดเศษเต็ม 10]',
+    '⭐️ใช้ลูก ยี่ห้อสมมติ', ...Array.from({ length: 10 }, (_, i) => `${i + 1}.`), '', '❤️(9)คนแรกแจกของสมมติ'].join('\n');
+  const page = await open({ payment_sessions: {}, slip_payments: {}, slip_aliases: {} });
+  eq(await page.evaluate(f => { const x = parseRoster(f); return [x.names, x.skipped]; }, BLANK), [[], []]);
+  await page.evaluate(f => { document.getElementById('paste-input').value = f; addPlayersFromPaste(); }, BLANK);
+  eq([page.dialogs, await page.evaluate(() => session.players.length)], [[], 0]);
+  await page.evaluate(f => { document.getElementById('paste-input').value = f.replace('1.\n', '1.นก\n').replace('2.\n', '2ผึ้ง\n'); addPlayersFromPaste(); }, BLANK);
+  eq([page.dialogs, await page.evaluate(() => session.players.map(p => p.name))], [[], ['นก', 'ผึ้ง']]);
+  await page.close2();
+});
+
+await test('R6 slip modal shows the LINE display name large, next to amount and sender, at 390px', async () => {
+  const db = DB58([CUR58({ collect: 'on' })], { slip_payments: obj([slip('R6', { lineName: 'น้องเมฆ ⛅ ก๊วนเช้า ชื่อไลน์ยาวมากทดสอบการตัดบรรทัด' }), slip('R7', { lineName: 'Bird', senderName: '' })]) });
+  const page = await openCur(db, { phone: true });
+  await wait(page, () => _slips.length === 2 && _slipSessionsLoaded);
+  await page.evaluate(() => openSlipModal());
+  const line = page.locator('.slip-card[data-slip="R6"] .slip-top .slip-line');
+  ok((await line.innerText()).includes('น้องเมฆ'));
+  ok(await line.evaluate(e => parseFloat(getComputedStyle(e).fontSize) >= 18 && e.getBoundingClientRect().right <= 390));
+  await sleep(700); await shot(page, 'r6-slip-linename');
   await page.close2();
 });
 

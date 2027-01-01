@@ -14,7 +14,7 @@ const SESS = (over = {}) => ({ date: '2027-01-04', dateDisplay: '4 มกรา�
 const fsDoc = (id, fields) => ({ document: { name: `projects/test-proj/databases/(default)/documents/x/${id}`, fields } });
 const sv = s => ({ stringValue: s }), iv = n => ({ integerValue: String(n) });
 const sessionDoc = (id, s) => fsDoc(id, {
-  date: sv(s.date), dateDisplay: sv(s.dateDisplay), perPerson: iv(s.perPerson), playEnd: sv(s.playEnd), playStart: sv(s.playStart),
+  date: sv(s.date), dateDisplay: sv(s.dateDisplay), perPerson: iv(s.perPerson), ...(s.collect === null ? {} : { collect: sv(s.collect || 'on') }), playEnd: sv(s.playEnd), playStart: sv(s.playStart),
   players: { arrayValue: { values: s.players.map(p => ({ mapValue: { fields: { id: sv(p.id), name: sv(p.name),
     cash: { booleanValue: p.cash }, transfer: { booleanValue: p.transfer } } } })) } },
 });
@@ -337,4 +337,13 @@ test('56-6 dry run / claim / response body: no names; claim count = total unpaid
   for(const n of ['ชมพู่', 'เพื่อนชมพู่', 'ฟ้าใส']) assert.ok(!JSON.stringify(out.body).includes(n));
   const push = f.calls.find(c => /message\/push/.test(c.url));
   assert.ok(JSON.parse(push.body).messages[0].text.includes('• ชมพู่ + เพื่อนชมพู่ ค้างรวม 240 บาท'));
+});
+
+test('remind only for collect == "on": not started / closed sessions are never reminded; reopened ones are', async () => {
+  for(const [collect, due] of [[null, 0], ['done', 0], ['on', 1]]){
+    const posted = [], f = fakeFetch(routes({ posted, sessions: [sessionDoc('S1', SESS({ collect }))] }));
+    const out = await runReminders({ ...ENV, REMIND_STAGES: 'g1' }, { fetchFn: f, now: NOW });
+    assert.equal(out.due, due, String(collect));
+    assert.equal(posted.filter(p => p.op === 'push').length, due);
+  }
 });

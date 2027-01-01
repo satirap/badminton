@@ -56,6 +56,7 @@
     if(isObj(v)){
       if(v.__fv === 'arrayUnion') return { __arrayUnion: logShape(v.values) };
       if(v.__fv === 'serverTimestamp') return { __serverTs: true };
+      if(v.__fv === 'delete') return { __delete: true };
       const o = {}; for(const k of Object.keys(v)) o[k] = logShape(v[k]); return o;
     }
     return v;
@@ -75,7 +76,9 @@
     }
     return plainIn(v);
   };
-  const mergeInto = (cur, data) => { const o = { ...cur }; for(const k of Object.keys(data)) o[k] = applyValue(o[k], data[k]); return o; };
+  const mergeInto = (cur, data) => { const o = { ...cur }; for(const k of Object.keys(data)){
+    if(isObj(data[k]) && data[k].__fv === 'delete') delete o[k]; else o[k] = applyValue(o[k], data[k]);
+  } return o; };
 
   const notify = () => setTimeout(() => listeners.slice().forEach(l => l.fire()), 0);
 
@@ -189,7 +192,7 @@
     },
   });
   firestore.FieldValue = { arrayUnion: (...values) => ({ __fv: 'arrayUnion', values: values.map(plainIn) }),
-    serverTimestamp: () => ({ __fv: 'serverTimestamp' }) };
+    serverTimestamp: () => ({ __fv: 'serverTimestamp' }), delete: () => ({ __fv: 'delete' }) };
   firestore.Timestamp = { fromDate: d => new Ts(d.getTime()), now: () => new Ts(Date.now()) };
 
   let fireUser = window.__FAKE_USER || null;

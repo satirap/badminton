@@ -7,7 +7,7 @@ import { fakeFetch, makeSaJson } from './helpers.mjs';
 
 const P = (name, x = {}) => ({ id: 'p_' + name, name, cash: false, transfer: false, ...x });
 const cfg = remindConfig({ LINE_GROUP_ID: 'G1', ADMIN_LINE_USER_ID: 'U1' });
-const doc = (players, x = {}) => ({ id: 's1', data: { date: '2027-01-04', dateDisplay: '4 ม.ค.', perPerson: 180, playEnd: '19:00', players, ...x } });
+const doc = (players, x = {}) => ({ id: 's1', data: { date: '2027-01-04', dateDisplay: '4 ม.ค.', collect: 'on', perPerson: 180, playEnd: '19:00', players, ...x } });
 const plan = (players, x = {}, opts = {}) => planReminders({ sessions: pickSessions([doc(players, x)]), now: bkkMs('2027-01-04', '21:01'), cfg,
   ...(opts.matchers ? { matchers: opts.matchers } : { pending: new Set() }) });
 const slip = (x = {}) => ({ senderName: 'ทดสอบ ผู้โอน', sendingBank: '004', lineUserId: '', lineName: '', ...x });

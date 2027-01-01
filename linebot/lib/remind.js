@@ -2,6 +2,7 @@
  * เตือนค้างจ่าย (5.5.0)
  * เรียกจาก GitHub Actions → POST /api/remind (ทุก 30 นาที) · ทุกขั้นเป็น idempotent
  * กติกา:
+ *   - เตือนเฉพาะรอบที่ collect == 'on' (แอดมินกด "เริ่มเก็บเงิน" และยังไม่กด "ปิดรอบ")
  *   - อ่าน payment_sessions / slip_payments / slip_aliases อย่างเดียว · เขียนได้เฉพาะ slip_reminders
  *   - response (ที่ไปโผล่ใน log ของ GitHub Actions ซึ่งเป็น public) มี "จำนวน" เท่านั้น ห้ามมีชื่อ/ยอดเงินรายคน
  *   - ชื่อไปได้เฉพาะ LINE และ log ของ Vercel (private)
@@ -250,7 +251,8 @@ export async function runReminders(env, deps){
     where: { fieldFilter: { field: { fieldPath: 'date' }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: since } } },
     limit: 50,
   });
-  const sessions = pickSessions(sessDocs.map(d => ({ id: d.id, data: d.data })));
+  // เตือนเฉพาะรอบที่ยังเก็บเงินอยู่ (collect 'on') · ยังไม่เริ่ม/ปิดรอบแล้ว = ไม่ตาม
+  const sessions = pickSessions(sessDocs.filter(d => d.data.collect === 'on').map(d => ({ id: d.id, data: d.data })));
 
   const slipDocs = await fsRunQuery(env, fetchFn, {
     from: [{ collectionId: SLIP_COLLECTION }],

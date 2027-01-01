@@ -326,5 +326,85 @@ await check('E11 S5: CSP blocks nothing (desktop + phone UA) and the login is no
   await page.context().close();
 });
 
+/* ── 5.8.0: สองแอดมินกดพร้อมกัน (SDK + rules จริง) ── */
+const amountP = players => players.map(p => [p.id, p.cash, p.transfer]);
+const slipBoth = (A, B, a, b) => Promise.all([[A, a], [B, b]].map(([pg, [id, pid]]) =>
+  pg.evaluate(([id, sid, pid]) => slipApply({ id, amount: 300 }, [{ sid, pid }], false), [id, SID, pid])));
+let SID;
+const newSlip = id => seed('slip_payments/' + id, { status: 'new', amount: 300, senderName: 'ผู้โอนทดสอบ', verified: false, receivedAt: new Date() });
+const slipStatus = async id => dec(await readDoc('slip_payments/' + id)).status;
+
+for(let round = 1; round <= 3; round++) await check(`E12.${round} two admins confirm the SAME slip at once: one wins, one tick, one pay entry`, async () => {
+  SID = 'S12' + round;
+  await freshSession(SID, ['p1', 'p2']);
+  const A = await staff('Uboss', 'admin', SID), B = await staff('Uboss2', 'admin', SID);
+  await newSlip('DUP' + round);
+  const out = await slipBoth(A, B, ['DUP' + round, 'p1'], ['DUP' + round, 'p1']);
+  assert.deepEqual(out.sort(), [false, true]);
+  assert.equal(await slipStatus('DUP' + round), 'applied');
+  assert.deepEqual(amountP(await cloud(SID)), [['p1', false, true], ['p2', false, false]]);
+  assert.equal(Object.keys(await ledgerOf(SID)).length, 1);
+  await A.context().close(); await B.context().close();
+});
+
+await check('E13 two admins confirm TWO slips for the same player at once: one applies, the other slip stays new', async () => {
+  SID = 'S13';
+  await freshSession(SID, ['p1', 'p2']);
+  const A = await staff('Uboss', 'admin', SID), B = await staff('Uboss2', 'admin', SID);
+  await newSlip('X1'); await newSlip('X2');
+  const out = await slipBoth(A, B, ['X1', 'p1'], ['X2', 'p1']);
+  assert.deepEqual(out.sort(), [false, true]);
+  assert.deepEqual([await slipStatus('X1'), await slipStatus('X2')].sort(), ['applied', 'new']);
+  assert.equal(Object.keys(await ledgerOf(SID)).length, 1);
+  await A.context().close(); await B.context().close();
+});
+
+await check('E14 two admins confirm slips for DIFFERENT players at once: both ticks survive', async () => {
+  SID = 'S14';
+  await freshSession(SID, ['p1', 'p2']);
+  const A = await staff('Uboss', 'admin', SID), B = await staff('Uboss2', 'admin', SID);
+  await newSlip('Y1'); await newSlip('Y2');
+  assert.deepEqual(await slipBoth(A, B, ['Y1', 'p1'], ['Y2', 'p2']), [true, true]);
+  assert.deepEqual(amountP(await cloud(SID)), [['p1', false, true], ['p2', false, true]]);
+  assert.equal(Object.keys(await ledgerOf(SID)).length, 2);
+  await A.context().close(); await B.context().close();
+});
+
+await check('E15 two admins tick the SAME player by hand at once: player stays paid, others untouched, both pays on record', async () => {
+  SID = 'S15';
+  await freshSession(SID, ['p1', 'p2']);
+  const A = await staff('Uboss', 'admin', SID), B = await staff('Uboss2', 'admin', SID);
+  await A.evaluate(() => switchSection('payment')); await B.evaluate(() => switchSection('payment'));
+  await Promise.all([pay(A, 'p1', 'cash'), pay(B, 'p1', 'cash')]);
+  await sleep(500);
+  for(const pg of [A, B]) await pg.waitForFunction(() => _writeInFlight === 0 && !_syncTimer);
+  await sleep(1500);
+  assert.deepEqual(amountP(await cloud(SID)), [['p1', true, false], ['p2', false, false]]);
+  const n = Object.values(await ledgerOf(SID)).filter(e => e.op === 'pay').length;
+  assert.ok(n >= 1 && n <= 2, 'pay entries ' + n);
+  console.log('     pay entries for the double tick:', n);
+  await A.context().close(); await B.context().close();
+});
+
+await check('E16 start / ปิดรอบ / bulk close of 30 old rounds / undo pass the real rules (batched writes)', async () => {
+  SID = 'S16';
+  await freshSession(SID, ['p1']);
+  for(let i = 0; i < 30; i++) await seed('payment_sessions/OLD' + i, { ...CUR, status: 'complete', date: '2026-05-01', completedAt: new Date() });
+  await seed('payment_sessions/NEXT', { ...CUR, status: 'complete', date: '2027-01-04', completedAt: new Date() });
+  const A = await staff('Uboss', 'admin', SID);
+  await A.evaluate(() => setCollect('on'));
+  assert.equal(dec(await readDoc('payment_sessions/' + SID)).collect, 'on');
+  await A.evaluate(() => setCollect('done'));
+  assert.equal(dec(await readDoc('payment_sessions/' + SID)).collect, 'done');
+  await A.evaluate(() => bulkCloseOld());
+  const d = dec(await readDoc('payment_sessions/OLD29'));
+  assert.equal(d.collect, 'done'); assert.ok(d.collectDoneBulk);
+  assert.equal(dec(await readDoc('payment_sessions/NEXT')).collect, undefined);
+  await A.evaluate(() => bulkUndo());
+  const u = dec(await readDoc('payment_sessions/OLD29'));
+  assert.deepEqual([u.collect, u.collectDoneBulk, u.collectDoneAt, u.players.length], [undefined, undefined, undefined, 2]);
+  await A.context().close();
+});
+
 await browser.close(); server.close();
 process.exit(failed ? 1 : 0);

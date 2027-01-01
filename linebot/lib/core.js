@@ -199,18 +199,24 @@ export function maskSenderName(name){
 }
 
 /** ผู้รับในสลิปตรงกับบัญชีก๊วนไหม · RECEIVER_MATCH = คำที่ต้องพบ คั่นด้วย , (ชื่อ หรือเลขท้ายบัญชี)
- *  คืน true/false · ไม่ได้ตั้งค่า → null (ไม่ตรวจ) */
+ *  คืน true/false · ไม่ได้ตั้งค่า หรือสลิปไม่มีข้อมูลผู้รับให้เทียบ → null (ตรวจไม่ได้) */
 export function receiverMatches(slip, receiverMatch){
   const keys = (receiverMatch || '').split(',').map(s => s.trim()).filter(Boolean);
   if(!keys.length) return null;
   const squash = s => (s || '').replace(/\s+/g, '').toLowerCase();
   const name = squash(slip.receiverName);
   const digits = (slip.receiverAccount || '').replace(/\D/g, '');
-  return keys.some(k => {
+  let checked = false;
+  const hit = keys.some(k => {
     const kd = k.replace(/\D/g, '');
-    if(kd && kd.length === k.replace(/[\s-]/g, '').length) return digits.endsWith(kd);   // เป็นตัวเลขล้วน
+    if(kd && kd.length === k.replace(/[\s-]/g, '').length){                 // เป็นตัวเลขล้วน
+      if(digits.length >= kd.length) checked = true;                        // เลขบัญชีถูกปิดจนสั้นกว่าคีย์ = เทียบไม่ได้
+      return digits.endsWith(kd);
+    }
+    if(name) checked = true;
     return name.includes(squash(k));
   });
+  return hit ? true : checked ? false : null;
 }
 
 /* ───────────────────────── ชื่อ/คีย์ผู้โอน (คัดลอกจาก payment.html — keep in sync) ───────────────────────── */
@@ -484,10 +490,27 @@ function inAllowedGroup(env, source){
   return !!env.LINE_GROUP_ID && source.groupId === env.LINE_GROUP_ID;   // ไม่ตั้ง LINE_GROUP_ID = ไม่รับสลิปจากกลุ่มไหนเลย (กันคนเอา OA ไปใส่กลุ่มตัวเอง)
 }
 
+/** มีรอบที่แอดมินกด "เริ่มเก็บเงิน" ค้างอยู่ไหม (payment_sessions.collect == 'on')
+ *  'on' | 'off' | 'unknown' (ไม่มี service account / อ่านไม่ได้ → ทำแบบเดิม ไม่ทิ้งสลิปเงียบ ๆ) */
+export async function collectState(env, fetchFn){
+  if(!env.GOOGLE_SERVICE_ACCOUNT_JSON){ console.warn('[collect] unknown (no service account)'); return 'unknown'; }
+  try{
+    const rows = await fsRunQuery(env, fetchFn, {
+      from: [{ collectionId: 'payment_sessions' }],
+      where: { fieldFilter: { field: { fieldPath: 'collect' }, op: 'EQUAL', value: { stringValue: 'on' } } },
+      limit: 1,
+    });
+    return rows.length ? 'on' : 'off';
+  }catch(e){ console.warn('[collect] unknown', e && e.message); return 'unknown'; }
+}
+
 async function handleImage(event, env, deps){
   const { fetchFn, decodeQr, now } = deps;
   const msg = event.message;
   if(msg.contentProvider && msg.contentProvider.type !== 'line') return 'skip:external';
+
+  const collect = await collectState(env, fetchFn);
+  if(collect === 'off') return 'skip:not-collecting';     // ปิดรอบ/ยังไม่เริ่ม: ไม่ดาวน์โหลดรูป ไม่ตรวจ ไม่เก็บ ไม่ตอบ
 
   const bytes = await lineGetImage(env, fetchFn, msg.id);
   const payload = decodeQr(bytes);
@@ -510,6 +533,10 @@ async function handleImage(event, env, deps){
 
   const slip = v.ok ? v.slip : null;
   const receiverOk = slip ? receiverMatches(slip, env.RECEIVER_MATCH) : null;
+  if(collect === 'on' && receiverOk === false){           // โอนเข้าบัญชีอื่น = ไม่ใช่สลิปค่าตี: เงียบ ไม่เก็บ
+    console.log('[collect] other-receiver', qr.transRef);
+    return 'skip:other-receiver';
+  }
   const lineName = await lineDisplayName(env, fetchFn, event.source);
   const transAt = slip && slip.transAt && Number.isFinite(Date.parse(slip.transAt)) ? new Date(slip.transAt) : null;
 
