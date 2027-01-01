@@ -1,8 +1,9 @@
 // เทสต์ firestore.rules กับ emulator (project demo- → ไม่มีทางแตะของจริง) · uid = 'line:<userId>' จาก custom token
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, getDocs, orderBy, limit, writeBatch, serverTimestamp } from 'firebase/firestore';
 import fs from 'node:fs';
 import test from 'node:test';
+import assert from 'node:assert/strict';
 
 const env = await initializeTestEnvironment({ projectId: 'demo-badminton',
   firestore: { rules: fs.readFileSync(new URL('../../../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: 8089 } });
@@ -103,11 +104,148 @@ test('R10 index/admin/pairing/randomize collections stay open without login', as
   }
 });
 
-test('R9 the real cashier payload captured from payment.html is accepted', async () => {
-  const { before, write } = JSON.parse(fs.readFileSync(new URL('../../../_test/replay-cashier.json', import.meta.url), 'utf8'),
+test('R9 the real cashier batch captured from payment.html is accepted', async () => {
+  const { before, write, ledger } = JSON.parse(fs.readFileSync(new URL('../../../_test/replay-cashier.json', import.meta.url), 'utf8'),
     (k, v) => v && typeof v === 'object' && '__ts' in v ? new Date(v.__ts) : v);
   await env.withSecurityRulesDisabled(async c => { await setDoc(doc(c.firestore(), 'payment_sessions/CUR'), before); });
-  await assertSucceeds(setDoc(doc(as('line:Ucash'), 'payment_sessions/CUR'), write, { merge: true }));
+  const db = as('line:Ucash'), b = writeBatch(db);
+  assert.equal(ledger.length, 1);
+  b.set(doc(db, 'payment_sessions/CUR'), write, { merge: true });
+  ledger.forEach(e => b.set(doc(db, 'payment_sessions/CUR/ledger', e.id), { ...e.data, by: 'line:Ucash', at: serverTimestamp() }));
+  await assertSucceeds(b.commit());
+});
+
+/* ── ประวัติรับเงิน ── */
+const who = { 'line:Uadmin': ['admin', 'a'], 'line:Ucash': ['cashier', 'c'] };
+const entry = (uid, x = {}) => ({ pid: 'p1', name: 'เอ', op: 'pay', method: 'cash', amount: 120, k: 1, source: 'hand', by: uid,
+  byRole: (who[uid] || ['admin'])[0], byLabel: (who[uid] || [, 'a'])[1], at: serverTimestamp(), tickedAt: new Date(), seq: 0, ...x });
+const eid = e => (e.op === 'reverse' ? 'r_' : 'p_') + e.pid + '_' + e.k;
+const put = (db, sid, e, id = eid(e)) => setDoc(doc(db, `payment_sessions/${sid}/ledger/${id}`), e);
+const A = () => as('line:Uadmin'), C = () => as('line:Ucash');
+const seedDocs = map => env.withSecurityRulesDisabled(async c => { const db = c.firestore(); for(const [p, d] of Object.entries(map)) await setDoc(doc(db, p), d); });
+
+test('L1 admin creates on open and done; cashier only on open and only source hand', async () => {
+  await assertSucceeds(put(A(), 'OPEN', entry('line:Uadmin')));
+  await assertSucceeds(put(A(), 'DONE', entry('line:Uadmin')));
+  await assertSucceeds(put(C(), 'OPEN', entry('line:Ucash', { pid: 'p2' })));
+  await assertFails(put(C(), 'DONE', entry('line:Ucash', { pid: 'p2' })));
+  for(const source of ['slip', 'slip-auto', 'remove']) await assertFails(put(C(), 'OPEN', entry('line:Ucash', { pid: 'x', source })));
+  await assertSucceeds(put(A(), 'OPEN', entry('line:Uadmin', { pid: 'p3', source: 'slip-auto', slipId: 'T1', memberId: 'M1' })));
+});
+
+test('L2 forged or malformed entries are rejected', async () => {
+  const db = C();
+  const bad = [{ by: 'line:Uadmin' }, { byRole: 'admin' }, { byLabel: 'someone' }, { at: new Date() }, { extra: 1 }, { op: 'edit' },
+    { amount: -1 }, { amount: '120' }, { seq: -1 }, { name: 'x'.repeat(61) }];
+  for(const x of bad) await assertFails(put(db, 'OPEN', entry('line:Ucash', x), 'p_p1_1'));
+  for(const f of ['tickedAt', 'amount', 'by']){ const e = entry('line:Ucash'); delete e[f]; await assertFails(put(db, 'OPEN', e, 'p_p1_1')); }
+  await assertSucceeds(put(db, 'OPEN', entry('line:Ucash')));
+});
+
+test('L3 entry ids are fixed by op/pid/k', async () => {
+  await assertFails(put(A(), 'OPEN', entry('line:Uadmin', { k: 0 })));
+  await assertFails(put(A(), 'OPEN', entry('line:Uadmin'), 'p_p1_2'));
+  await assertFails(put(A(), 'OPEN', entry('line:Uadmin', { op: 'reverse', k: 0 }), 'p_p1_0'));
+  await assertFails(put(A(), 'OPEN', entry('line:Uadmin'), 'random'));
+});
+
+test('L4 a reverse mirrors its pay entry, once; k=0 reverse for legacy ticks', async () => {
+  const db = A(), r = x => entry('line:Uadmin', { op: 'reverse', ...x });
+  await assertSucceeds(put(db, 'OPEN', entry('line:Uadmin')));
+  await assertFails(put(db, 'OPEN', r({ amount: 100 })));
+  await assertFails(put(db, 'OPEN', r({ method: 'transfer' })));
+  await assertFails(put(db, 'OPEN', r({ k: 2 })));
+  await assertSucceeds(put(db, 'OPEN', r()));
+  await assertFails(put(db, 'OPEN', r({ seq: 1 })));
+  await assertSucceeds(put(db, 'OPEN', r({ pid: 'p9', k: 0 })));
+});
+
+test('L5 no update/delete for anyone; only admin reads; outsiders cannot create', async () => {
+  await assertSucceeds(put(A(), 'OPEN', entry('line:Uadmin')));
+  const path = 'payment_sessions/OPEN/ledger/p_p1_1';
+  for(const db of [A(), C()]){
+    await assertFails(updateDoc(doc(db, path), { amount: 1 }));
+    await assertFails(deleteDoc(doc(db, path)));
+  }
+  await assertSucceeds(getDoc(doc(A(), path)));
+  await assertSucceeds(getDocs(collection(A(), 'payment_sessions/OPEN/ledger')));
+  for(const db of [C(), env.unauthenticatedContext().firestore(), as('anon1', 'anonymous'), as('line:Urandom')]){
+    await assertFails(getDoc(doc(db, path)));
+    await assertFails(getDocs(collection(db, 'payment_sessions/OPEN/ledger')));
+  }
+  for(const [db, uid] of [[env.unauthenticatedContext().firestore(), 'x'], [as('anon1', 'anonymous'), 'anon1'], [as('line:Urandom'), 'line:Urandom']])
+    await assertFails(put(db, 'OPEN', entry(uid, { pid: 'p8' })));
+});
+
+test('L6 no entry on a missing session; a new session + entry in one batch is fine', async () => {
+  await assertFails(put(A(), 'NOPE', entry('line:Uadmin')));
+  const db = A(), b = writeBatch(db);
+  b.set(doc(db, 'payment_sessions/NEW'), base);
+  b.set(doc(db, 'payment_sessions/NEW/ledger/p_p1_1'), entry('line:Uadmin'));
+  await assertSucceeds(b.commit());
+});
+
+const tickBatch = (db, uid, entries) => {
+  const b = writeBatch(db);
+  b.set(doc(db, 'payment_sessions/OPEN'), { players: players.map(p => p.id === 'p1' ? { ...p, cash: true, payK: 1, payAmt: 120 } : p), cashCount: 1 }, { merge: true });
+  entries.forEach(e => b.set(doc(db, 'payment_sessions/OPEN/ledger', eid(e)), e));
+  return b.commit();
+};
+test('L7 cashier tick + entry in one batch; one bad entry rejects the whole batch', async () => {
+  await assertFails(tickBatch(C(), 'line:Ucash', [entry('line:Ucash'), entry('line:Ucash', { pid: 'p2', byLabel: 'no' })]));
+  assert.equal((await getDoc(doc(C(), 'payment_sessions/OPEN'))).data().players[0].cash, false);
+  await assertSucceeds(tickBatch(C(), 'line:Ucash', [entry('line:Ucash')]));
+});
+
+test('L12 admin batch: session + 30 pay entries', async () => {
+  await assertSucceeds(tickBatch(A(), 'line:Uadmin', Array.from({ length: 30 }, (_, i) => entry('line:Uadmin', { pid: 'q' + i, seq: i }))));
+});
+
+const reverses = async n => {
+  await seedDocs(Object.fromEntries(Array.from({ length: n }, (_, i) => [`payment_sessions/OPEN/ledger/p_q${i}_1`, entry('line:Uadmin', { pid: 'q' + i, at: new Date() })])));
+  return tickBatch(A(), 'line:Uadmin', Array.from({ length: n }, (_, i) => entry('line:Uadmin', { pid: 'q' + i, op: 'reverse', source: 'remove', seq: i })));
+};
+test('L13 admin batch: session + 15 reverses (the client cap) is accepted', async () => { await assertSucceeds(reverses(15)); });
+test('L13b the rules read limit is real: 20 reverses in one batch are rejected', async () => { await assertFails(reverses(20)); });
+
+/* ── สมาชิกประจำ / วิธีคิดเงิน ── */
+test('M1/M2 members: admin only, validated, never deleted; the open session with the new fields stays public', async () => {
+  const m = { displayName: 'เอ', aliases: [], createdAt: new Date(), updatedAt: new Date() };
+  await assertSucceeds(setDoc(doc(A(), 'members/M1'), m));
+  await assertSucceeds(updateDoc(doc(A(), 'members/M1'), { aliases: ['บี'], updatedAt: new Date() }));
+  await assertSucceeds(getDocs(collection(A(), 'members')));
+  for(const x of [{ displayName: '' }, { displayName: 'x'.repeat(31) }, { aliases: 'x' }, { role: 'admin' }, { note: 'x'.repeat(201) }])
+    await assertFails(setDoc(doc(A(), 'members/M2'), { ...m, ...x }));
+  await assertFails(deleteDoc(doc(A(), 'members/M1')));
+  for(const db of [C(), env.unauthenticatedContext().firestore()]){
+    await assertFails(getDoc(doc(db, 'members/M1')));
+    await assertFails(setDoc(doc(db, 'members/M3'), m));
+  }
+  await seedDocs({ 'payment_sessions/OPEN': { ...base, billing: { mode: 'buffet', price: 180, hours: 3 }, players: [{ ...players[0], memberId: 'M1', payK: 1, payAmt: 180 }] } });
+  await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), 'payment_sessions/OPEN')));
+});
+
+test('B1 app_settings/billing: admin only and validated; config stays as before', async () => {
+  const s = { mode: 'buffet', buffetPrice: 180, buffetHours: 3, updatedAt: new Date(), updatedBy: 'line:Uadmin' };
+  const path = 'app_settings/billing';
+  await assertSucceeds(setDoc(doc(A(), path), s));
+  await assertSucceeds(getDoc(doc(A(), path)));
+  await assertSucceeds(setDoc(doc(A(), path), { ...s, mode: 'equal', buffetPrice: 0, buffetHours: 2.5 }));
+  for(const x of [{ mode: 'game' }, { buffetPrice: 180.5 }, { buffetPrice: 10001 }, { buffetHours: 25 }, { updatedBy: 'line:Ucash' }, { extra: 1 }])
+    await assertFails(setDoc(doc(A(), path), { ...s, ...x }));
+  await assertFails(setDoc(doc(A(), 'app_settings/other'), s));
+  await assertFails(deleteDoc(doc(A(), path)));
+  for(const db of [C(), env.unauthenticatedContext().firestore()]){
+    await assertFails(getDoc(doc(db, path)));
+    await assertFails(setDoc(doc(db, path), s));
+  }
+});
+
+test('B2 cashier cannot change the billing snapshot', async () => {
+  const billing = { mode: 'buffet', price: 180, hours: 3 };
+  await seedDocs({ 'payment_sessions/OPEN': { ...base, billing } });
+  await assertFails(setDoc(doc(C(), 'payment_sessions/OPEN'), { players, billing: { ...billing, price: 1 } }, { merge: true }));
+  await assertSucceeds(setDoc(doc(C(), 'payment_sessions/OPEN'), { players, billing }, { merge: true }));
 });
 
 test.after(async () => { await env.cleanup(); });
