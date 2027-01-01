@@ -2,6 +2,8 @@
 <html lang="th">
 <head>
 <meta charset="UTF-8"/>
+<!-- จำกัดปลายทางที่หน้านี้ติดต่อได้ · 'unsafe-inline' จำเป็น (สคริปต์และ onclick อยู่ในไฟล์) · เปลี่ยน AUTH_URL ต้องแก้ connect-src ด้วย -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://static.line-scdn.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://badminton-linebot.vercel.app https://*.line.me https://*.line-scdn.net https://*.line-apps.com; frame-src https://badminton-642a3.firebaseapp.com https://*.line.me; object-src 'none'; base-uri 'self'"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
 <!-- ✅ Prevent browser from caching this HTML file (fix Cmd+Shift+R issue) -->
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
@@ -1586,6 +1588,8 @@ body:not(.admin-mode) #collect-lock-hint{display:block}
 body .bill-lock-btn.buffet-off{display:none !important}
 .buffet-note{font-size:13px;font-weight:700;margin-bottom:10px;line-height:1.6}
 #billing-modal label{display:block;margin:8px 0;font-size:14px}
+#billing-modal label:has(input[type=radio],input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:44px}
+#billing-modal input[type=radio],#billing-modal input[type=checkbox]{width:20px;height:20px;flex:none}
 #billing-modal input[type=number],#pm-msearch{width:100%;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--border);margin-top:4px}
 #ledger-modal{z-index:210}
 .lg-p{margin-bottom:14px}.lg-name{font-weight:700}.lg-line{font-size:13px;margin-top:6px}.lg-who{font-size:11px;color:var(--mute-aa)}
@@ -1749,13 +1753,13 @@ body .bill-lock-btn.buffet-off{display:none !important}
               <span><b id="cost-total">0</b> บาท</span>
             </div>
             <div class="stp-row big">
-              <span>เฉลี่ย/คน <small id="per-note"></small></span>
+              <span><span id="per-label">เฉลี่ย/คน</span> <small id="per-note"></small></span>
               <span><b id="cost-per-person">0</b> บาท</span>
             </div>
             <div class="buffet-note" id="buffet-note" style="display:none"></div>
             <!-- ปรับยอดที่จะแจ้งจริง — auto ปัดเต็ม 10 · พิมพ์ทับเองได้ -->
             <div class="stp-override">
-              <div class="ov-label">📢 ราคาที่จะแจ้ง <small>(ปัดเต็ม 10 · พิมพ์ทับได้)</small></div>
+              <div class="ov-label">📢 ราคาที่จะแจ้ง <small id="ov-small">(ปัดเต็ม 10 · พิมพ์ทับได้)</small></div>
               <div class="ov-row">
                 <input type="number" id="price-override" placeholder="0" min="0" step="5" inputmode="numeric"/>
                 <span class="ov-unit">บาท/คน</span>
@@ -1827,7 +1831,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
     </div><!-- /section-payment -->
 
     <!-- Version badge — แตะเพื่อ force reload (กัน browser cache) -->
-    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.0 · build 2027-01-01 13:52 · แตะเพื่อ refresh</div>
+    <div id="version-badge" onclick="devReload()" style="text-align:center;font-size:11px;color:#999;padding:14px 0 20px;font-family:monospace;letter-spacing:.05em;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent" title="แตะเพื่อโหลด version ใหม่">v5.7.0 · build 2027-01-01 14:38 · แตะเพื่อ refresh</div>
   </div>
 
   <!-- ============ TAB: HISTORY ============ -->
@@ -2284,7 +2288,7 @@ body .bill-lock-btn.buffet-off{display:none !important}
     <div class="vm-body">
       <div class="slip-hint">ชื่อที่ใช้เรียก/จับคู่สลิป</div>
       <input id="pm-name" maxlength="30" oninput="renderMemberChips()" style="width:100%;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--border);margin-top:6px"/>
-      <div class="slip-hint" style="margin-top:14px">🆔 สมาชิกประจำ (id เดิมทุกรอบ · แอดมินยืนยันเอง)</div>
+      <div class="slip-hint" style="margin-top:14px">🆔 สมาชิกประจำ (ใช้จำคนเดิมข้ามรอบ · แอดมินยืนยันเอง)</div>
       <input id="pm-msearch" placeholder="ค้นหาสมาชิก" autocomplete="off" oninput="renderMemberChips()"/>
       <div class="slip-chips" id="pm-mchips" onclick="onMemberChipClick(event)"></div>
       <div class="slip-flag pre" id="pm-mhint"></div>
@@ -2312,7 +2316,8 @@ body .bill-lock-btn.buffet-off{display:none !important}
       <div><div class="vm-title">⚙️ วิธีคิดเงิน</div><div class="vm-sub">ค่าตั้งต้นของก๊วน · ใช้กับรอบใหม่ (รอบเดิมเก็บวิธีของตัวเอง)</div></div>
       <button class="vm-close" onclick="closeBillingModal()" aria-label="ปิด">✕</button>
     </div>
-    <div class="vm-body">
+    <div class="vm-body" onchange="syncBillingInputs()">
+      <div class="slip-hint" id="bm-current"></div>
       <label><input type="radio" name="bm-mode" value="equal"/> หารเท่า (ค่าคอร์ท+ลูก ÷ คน · ปัดขึ้นเต็ม 10)</label>
       <label><input type="radio" name="bm-mode" value="buffet"/> บุฟเฟต์</label>
       <label>ราคาต่อคน (บาท)<input type="number" id="bm-price" min="1" max="10000" step="1" inputmode="numeric"/></label>
@@ -2455,6 +2460,8 @@ async function loadRole(u){
     return (r === 'admin' || r === 'cashier') ? r : '';
   }catch(e){ _roleErr = true; console.warn('[auth] role read failed', e && e.code); return ''; }
 }
+// login อยู่แค่ในแท็บนี้ (origin satirap.github.io ใช้ร่วมกับหน้าอื่น — ไม่เก็บ refresh token ถาวร)
+if(fbAuth) fbAuth.setPersistence(firebase.auth.Auth.Persistence.SESSION).catch(e => console.warn('[auth] persistence', e && e.code));
 let _authFirstDone; const authReady = new Promise(r => { _authFirstDone = r; });
 if(fbAuth){
   fbAuth.onAuthStateChanged(async u => {
@@ -2504,7 +2511,7 @@ function thaiDateShort(isoStr){
    ================================================================ */
 // ✅ เวอร์ชัน + เวลา build — อัปเดตด้วย tools/stamp_version.py ทุกครั้งก่อน deploy
 const APP_VERSION = '5.7.0';
-const APP_BUILD = '2027-01-01 13:52';
+const APP_BUILD = '2027-01-01 14:38';
 
 const DEFAULT_COURT_RATE = 220;     // ค่าคอร์ท/ชม. ตั้งต้น
 const DEFAULT_SHUTTLE_PRICE = 75;   // ค่าลูก/ลูก ตั้งต้น
@@ -2661,7 +2668,7 @@ function headlinePrice(d){
 }
 function buffetNote(s){
   const b = sessionBilling(s);
-  return b.mode !== 'buffet' ? '' : `🍽 บุฟเฟต์ ${fmtBaht(b.price)} บาท/คน${b.hours > 0 ? ` · เล่นได้ ${b.hours} ชั่วโมง` : ''} (เกินเวลาไม่คิดเพิ่ม · รวมค่าลูกแล้ว)`;
+  return b.mode !== 'buffet' ? '' : `🍽️ บุฟเฟต์ ${fmtBaht(b.price)} บาท/คน${b.hours > 0 ? ` · เล่นได้ ${b.hours} ชั่วโมง` : ''} (เกินเวลาไม่คิดเพิ่ม · รวมค่าลูกแล้ว)`;
 }
 
 /** เข้ากองกลาง · หารเท่า = (ราคาที่แจ้ง × headcount) − ค่าใช้จ่าย (สูตรเดิม) · บุฟเฟต์ = ยอดรวมของทุกคน − ค่าใช้จ่าย */
@@ -2697,8 +2704,15 @@ function openBillingModal(){
     document.getElementById('bm-price').value = d.buffetPrice || '';
     document.getElementById('bm-hours').value = d.buffetHours || '';
     document.getElementById('bm-apply').checked = false;
+    const cur = sessionBilling(session);
+    document.getElementById('bm-current').textContent = 'รอบนี้: ' + (cur.mode === 'buffet' ? `บุฟเฟต์ ${fmtBaht(cur.price)}฿/คน` : 'หารเท่า');
+    syncBillingInputs();
     document.getElementById('billing-modal').style.display = 'flex';
   });
+}
+function syncBillingInputs(){
+  const equal = document.querySelector('input[name="bm-mode"]:checked')?.value !== 'buffet';
+  document.getElementById('bm-price').disabled = document.getElementById('bm-hours').disabled = equal;
 }
 function closeBillingModal(){ document.getElementById('billing-modal').style.display = 'none'; }
 async function saveBillingModal(){
@@ -2715,19 +2729,42 @@ async function saveBillingModal(){
   if(!priceOk) price = old.buffetPrice || 0;     // โหมดหารเท่าเก็บตัวเลขบุฟเฟต์ล่าสุดไว้
   if(!hoursOk) hours = old.buffetHours || 0;
   if(apply && session.billFinalAt){ toast('ปลดล็อกบิลก่อนเปลี่ยนวิธีคิดเงิน'); return; }
+  if(apply){   // ถามก่อนเขียนอะไรทั้งนั้น · ยกเลิก = ไม่บันทึก
+    const cur = getPlayerShare({}), next = mode === 'buffet' ? price : Math.ceil(getPerPerson() / 10) * 10;
+    const hit = session.players.filter(p => payState(p) !== 'none' && (p.payAmt ?? cur) !== next).length;
+    if(hit && !confirm(`ราคาต่อคนจะเปลี่ยนเป็น ${fmtBaht(next)}฿ · กระทบคนที่จ่ายแล้ว ${hit} คน (ประวัติเดิมไม่ถูกแก้)\nยกเลิก = ไม่บันทึกอะไร`)) return;
+  }
   const doc = { mode, buffetPrice: price, buffetHours: hours, updatedAt: new Date(), updatedBy: _authUser.uid };
   try{ await db.collection('app_settings').doc('billing').set(doc); }
   catch(e){ console.error('[billing] save failed', e); toast('❌ บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง'); return; }
   _billingDefault = doc; _billingLoad = Promise.resolve();
   closeBillingModal();
   if(apply){
-    const paid = session.players.filter(p => p.cash || p.transfer).length;
-    if(paid && !confirm(`มีคนจ่ายแล้ว ${paid} คน · ยอดที่บันทึกไว้ไม่เปลี่ยน คนที่ยังไม่จ่ายจะคิดตามวิธีใหม่`)) return;
     session.billing = billingSnapshot(doc);
     if(mode === 'equal') session.priceOverrideManual = false;
-    refreshAutoOverride(); renderTable(); renderSummary(); saveDraft(); flushSyncNow();
+    refreshAutoOverride(); seePrice(editingId, getPlayerShare({}));   // ยืนยันแล้วด้านบน ไม่ถามซ้ำ
+    renderTable(); renderSummary(); saveDraft(); flushSyncNow();
   }
-  toast('บันทึกวิธีคิดเงินแล้ว');
+  toast(apply ? 'บันทึกวิธีคิดเงินแล้ว' : 'บันทึกวิธีคิดเงินแล้ว · รอบนี้ยังเป็นแบบเดิม');
+}
+
+/* ── เตือนก่อนเปลี่ยนราคาเมื่อมีคนจ่ายแล้ว ── */
+let _seenPrice = null;   // { sid, price } ราคาต่อคนที่อยู่ใน cloud / แอดมินรับทราบแล้ว
+function seePrice(sid, price){ _seenPrice = { sid, price: Number(price) || 0 }; }
+function confirmPriceChange(){
+  if(_role !== 'admin' || !editingId || !_seenPrice || _seenPrice.sid !== editingId) return;
+  const old = _seenPrice.price, now = getPlayerShare({});
+  if(!old || now === old) return;
+  const hit = session.players.filter(p => payState(p) !== 'none' && (p.payAmt ?? old) !== now).length;
+  if(hit && !confirm(`ราคาต่อคนจะเปลี่ยน ${fmtBaht(old)}฿ → ${fmtBaht(now)}฿ · กระทบคนที่จ่ายแล้ว ${hit} คน (ประวัติเดิมไม่ถูกแก้)\nตกลง = ใช้ราคาใหม่ · ยกเลิก = คงราคาเดิม`)){
+    if(sessionBilling(session).mode === 'equal'){
+      document.getElementById('price-override').value = String(old);
+      session.priceOverride = old; session.priceOverrideManual = true;
+      updateAllPlayerShares(); renderSummary();
+    }
+    return;
+  }
+  seePrice(editingId, now);
 }
 
 function fmtBaht(n){
@@ -3071,6 +3108,7 @@ function mergeRemoteIntoSessionInner(d){
     setPayBase(session.id || editingId, session.players);
   }
   if(d.billing !== undefined) session.billing = d.billing || null;
+  if(d.perPerson !== undefined) seePrice(session.id || editingId, d.perPerson);
   // cost setup — update เฉพาะ field ที่ user ไม่ได้ focus อยู่
   const setIfNotFocused = (id, v) => {
     const el = document.getElementById(id);
@@ -3194,7 +3232,7 @@ let _deniedToastAt = 0, _roleRefreshAt = 0;
    ════════════════════════════════════════════════════════════════ */
 const PAYBASE_KEY = 'payment_paybase';
 let _payBase = { sid: null, map: {} };     // pid -> { s:'none'|'cash'|'transfer', k, a, name, memberId }
-const _paySrc = new Map();                 // pid -> { source, slipId } บอกที่มาของการติ๊กรอบถัดไป
+const _alreadyReversed = new Set();        // sid/r_id ที่มีอยู่แล้ว (เครื่องข้อมูลเก่าเขียนสถานะ "จ่าย" กลับมา)
 const payState = p => (p && p.cash) ? 'cash' : (p && p.transfer) ? 'transfer' : 'none';
 
 function payMap(players){
@@ -3210,7 +3248,9 @@ function restorePayBase(sid){
   try{ const b = JSON.parse(localStorage.getItem(PAYBASE_KEY)); if(b && sid && b.sid === sid) _payBase = b; }catch(e){}
 }
 
-/** รายการประวัติ 1 รายการ (id กำหนดตายตัว: p_<pid>_<k> / r_<pid>_<k>) */
+/** k ไม่ซ้ำแม้ payK ในรอบถูกเครื่องข้อมูลเก่าเขียนย้อน (ms ตั้งแต่ epoch · มากกว่าค่าเดิมเสมอ) */
+const nextPayK = prev => Math.max(prev + 1, Date.now());
+/** รายการประวัติ 1 รายการ (id: p_<pid>_<k> / r_<pid>_<k> · ยกเลิกใช้ k ของรายการรับเงิน จึงยกเลิกได้ครั้งเดียว) */
 function ledgerEntry(pid, name, memberId, op, method, amount, k, hint, seq){
   const data = { pid: String(pid), name: String(name || '').slice(0, 60), op, method, amount, k,
     source: hint.source, by: _authUser.uid, byRole: _role, byLabel: _staffLabel,
@@ -3227,6 +3267,7 @@ function ledgerDiff(players, sdoc){
   const out = [];
   const mk = (pid, name, memberId, op, method, amount, k, hint) => out.push(ledgerEntry(pid, name, memberId, op, method, amount, k, hint, out.length));
   const back = (b, pid, fallback) => b.k >= 1 && b.a !== null ? b.a : amountOwed(sdoc, fallback || { id: pid });
+  const reversed = (pid, k) => _alreadyReversed.has(`${_payBase.sid}/r_${pid}_${k}`);
   const live = new Set();
   for(const p of players || []){
     if(!p || !p.id || String(p.id).includes('/')) continue;
@@ -3238,30 +3279,32 @@ function ledgerDiff(players, sdoc){
       if(b.a !== null) p.payAmt = b.a; else delete p.payAmt;
       continue;
     }
-    const hint = _paySrc.get(p.id) || { source: 'hand' };
+    const hint = { source: 'hand' };          // ติ๊กจากสลิปลงประวัติใน transaction ของมันเอง
     if(b.s !== 'none'){
-      mk(p.id, p.name, p.memberId, 'reverse', b.s, back(b, p.id, p), b.k, hint);
+      if(!reversed(p.id, b.k)) mk(p.id, p.name, p.memberId, 'reverse', b.s, back(b, p.id, p), b.k, hint);
       delete p.payAmt;
       if(b.k) p.payK = b.k; else delete p.payK;
     }
     if(to !== 'none'){
-      const k = b.k + 1, amt = amountOwed(sdoc, p);
+      const k = nextPayK(b.k), amt = amountOwed(sdoc, p);
       mk(p.id, p.name, p.memberId, 'pay', to, amt, k, hint);
       p.payK = k; p.payAmt = amt;
     }
   }
   for(const [pid, b] of Object.entries(_payBase.map)){      // ลบคนที่จ่ายแล้ว → ยกเลิกอัตโนมัติ
-    if(live.has(pid) || b.s === 'none' || pid.includes('/')) continue;
+    if(live.has(pid) || b.s === 'none' || pid.includes('/') || reversed(pid, b.k)) continue;
     mk(pid, b.name, b.memberId, 'reverse', b.s, back(b, pid), b.k, { source: 'remove' });
   }
   return out;
 }
 
 const MAX_REVERSES_PER_WRITE = 15;        // rules อ่านรายการรับเงินต่อการยกเลิก 1 รายการ (batch อ่านได้ 20 เอกสาร)
+const CASHIER_FIELDS = ['players', 'cashCount', 'transferCount', 'paidCount', 'cashAmount', 'transferAmount', 'updatedAt', 'lastWriterId', 'lastWriteId'];   // ตรงกับ firestore.rules
 const TOO_MANY_REVERSES = `ลบคนที่จ่ายแล้วได้ครั้งละไม่เกิน ${MAX_REVERSES_PER_WRITE} คน`;
 
 /** ทางเดียวที่เขียนรอบทั้งก้อน: เอกสารรอบ + ประวัติรับเงินใน batch เดียว */
-async function commitSessionWrite(ref, payload, { merge = true, isNew = false, baseFrom = null } = {}){
+async function commitSessionWrite(ref, payload, opts = {}){
+  const { merge = true, isNew = false, baseFrom = null, retried = false } = opts;
   if(isNew) setPayBase(ref.id, []);
   else if(baseFrom) setPayBase(ref.id, baseFrom);
   else if(_payBase.sid !== ref.id){
@@ -3270,8 +3313,9 @@ async function commitSessionWrite(ref, payload, { merge = true, isNew = false, b
   }
   const entries = ledgerDiff(payload.players, payload);
   if(entries.filter(e => e.data.op === 'reverse').length > MAX_REVERSES_PER_WRITE) throw Object.assign(new Error('too-many-reverses'), { code: 'too-many-reverses' });
+  const doc = _role === 'cashier' ? Object.fromEntries(CASHIER_FIELDS.map(f => [f, payload[f]])) : payload;   // ค่าใช้จ่าย/ราคา: แอดมินเขียนเท่านั้น
   const b = db.batch();
-  if(merge) b.set(ref, payload, { merge: true }); else b.set(ref, payload);
+  if(merge) b.set(ref, doc, { merge: true }); else b.set(ref, doc);
   entries.forEach(e => b.set(ref.collection('ledger').doc(e.id), e.data));
   // เลื่อนฐานทันที (ก่อน server ตอบ) — การติ๊กถัดไปต้องไม่สร้าง id เดิมซ้ำ ไม่งั้นทั้ง batch ถูกปฏิเสธ
   const before = _payBase.map, sent = { sid: ref.id, map: payMap(payload.players) };
@@ -3281,10 +3325,16 @@ async function commitSessionWrite(ref, payload, { merge = true, isNew = false, b
     if(_payBase.sid === ref.id) entries.forEach(({ data: { pid } }) => {   // เขียนไม่สำเร็จ → ถอยเฉพาะคนในชุดนี้ ให้ครั้งหน้าบันทึกใหม่
       if(before[pid]) _payBase.map[pid] = before[pid]; else delete _payBase.map[pid];
     });
-    throw e;
+    if(!e || e.code !== 'permission-denied' || !entries.length) throw e;
+    if(retried) throw Object.assign(e, { payNames: entries.map(x => x.data.name) });
+    // ลองใหม่ครั้งเดียว: ยกเลิกที่บันทึกไว้แล้วไม่ต้องเขียนซ้ำ · รายการรับเงินได้ id ใหม่
+    for(const x of entries.filter(x => x.data.op === 'reverse')){
+      try{ if((await ref.collection('ledger').doc(x.id).get()).exists) _alreadyReversed.add(`${ref.id}/${x.id}`); }catch(_){}
+    }
+    return commitSessionWrite(ref, payload, { ...opts, retried: true });
   }
   storePayBase(sent);
-  entries.forEach(e => _paySrc.delete(e.data.pid));
+  if(_role === 'admin') seePrice(ref.id, payload.perPerson);
   try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(session)); }catch(e){}
 }
 
@@ -3308,6 +3358,7 @@ async function cloudSync(){
   try{
     if(!editingId) await stampBillingForNewDoc();
     refreshAutoOverride();   // ✅ ราคาที่จะแจ้งต้องคำนวณจากค่าใช้จ่ายปัจจุบันก่อนเขียนทุกครั้ง
+    confirmPriceChange();
     const breakdown = getCostBreakdown();
     const effective = getEffectivePrice();
     const memberEst = getNumInput('member-est');
@@ -3412,7 +3463,9 @@ async function cloudSync(){
     console.error('[cloudSync] ❌ FAILED:', { name: e.name, message: e.message, code: e.code });
     if(e.code === 'permission-denied' && Date.now() - _deniedToastAt > 10000){
       _deniedToastAt = Date.now();
-      toast('บันทึกไม่ได้ (ไม่มีสิทธิ์แก้ส่วนนี้) · รอ sync แล้วลองใหม่', 4000);
+      const names = [...new Set(e.payNames || [])].slice(0, 3).join(', ');
+      toast(names ? `ยังบันทึกการรับเงินของ ${names} ไม่ได้ · รอ sync แล้วติ๊กใหม่ (ถ้ายังไม่ได้ ให้แอดมินตรวจสิทธิ์)`
+                  : 'ยังบันทึกไม่ได้ · รอ sync แล้วลองใหม่ (ถ้ายังไม่ได้ ให้แอดมินตรวจสิทธิ์)', 5000);
     }
     if(e.code === 'permission-denied' && Date.now() - _roleRefreshAt > 30000){
       _roleRefreshAt = Date.now();
@@ -3516,7 +3569,7 @@ async function saveSessionNow(){
     toast('บันทึกแล้ว ☁️');
   }catch(e){
     console.error('[saveSessionNow] ❌ Save failed:', e);
-    toast('บันทึกไม่สำเร็จ: '+e.message);
+    toast('บันทึกไม่สำเร็จ · ' + thaiErr(e));
   }
   btn.disabled = false;
   renderSummary(); // restore text
@@ -3561,6 +3614,8 @@ function togglePay(id, type){
   if(!_adminMode && !canWriteSession()) return;
   const p = session.players.find(p => p.id === id);
   if(!p) return;
+  if(_role === 'cashier' && payState(p) !== 'none' && !p.payK){ toast('ติ๊กนี้มาจากระบบเดิม · ให้แอดมินยกเลิกหรือเปลี่ยน', 4000); return; }
+  if(!p[type] && !(getPlayerShare(p) > 0)){ toast('ยังไม่มีราคาต่อคน · ใส่ค่าใช้จ่ายก่อนติ๊กรับเงิน', 4000); return; }
   if(type === 'cash'){
     p.cash = !p.cash;
     if(p.cash) p.transfer = false; // เลือก cash → ยกเลิก transfer
@@ -3569,7 +3624,6 @@ function togglePay(id, type){
     if(p.transfer) p.cash = false; // เลือก transfer → ยกเลิก cash
   }
   // ✅ Surgical update — แค่ toggle class ของ player card นี้ ไม่ rebuild ทั้ง table
-  _paySrc.set(id, { source: 'hand' });
   updatePlayerCardUI(id);
   renderSummary(); // safe — แค่ update text ไม่ rebuild player cards
   // ✅ บันทึกทันที — ไม่รอ debounce (กัน user refresh แล้วหาย)
@@ -3742,6 +3796,9 @@ function renderMemberChips(){
 function onMemberChipClick(ev){
   const b = ev.target.closest('button[data-mid]');
   if(!b || b.disabled) return;
+  const name = document.getElementById('pm-name').value.trim();
+  if(b.dataset.mid === '__new' && _memberByKey.has(slipNorm(name))
+    && !confirm(`มีสมาชิกชื่อ "${name}" อยู่แล้ว · สร้างคนใหม่อีกคน? (ลบไม่ได้)`)) return;
   _pmMember = b.dataset.mid; _pmMemberTouched = true;
   renderMemberChips();
 }
@@ -3930,6 +3987,8 @@ function renderSummary(){
   const note = document.getElementById('buffet-note');
   if(note){ note.textContent = buffetNote(session); note.style.display = buffet ? 'block' : 'none'; }
   if(ovInp) ovInp.disabled = buffet;
+  document.getElementById('per-label').textContent = buffet ? 'ต้นทุนเฉลี่ย/คน' : 'เฉลี่ย/คน';
+  document.getElementById('ov-small').textContent = buffet ? '(ราคาบุฟเฟต์ · เปลี่ยนที่ ⚙️)' : '(ปัดเต็ม 10 · พิมพ์ทับได้)';
   const lockBtn = document.getElementById('bill-lock-btn');
   if(lockBtn) lockBtn.classList.toggle('buffet-off', buffet);
   if(ovHint && ovInp){
@@ -4077,10 +4136,12 @@ async function completeSession(){
   btn.textContent = '⏳ กำลังจบรอบ...';
   if(_syncTimer){ clearTimeout(_syncTimer); _syncTimer = null; }
 
+  const prevStatus = session.status;
   try{
     session.status = 'complete';
     if(!editingId) await stampBillingForNewDoc();
     refreshAutoOverride();   // ✅ ราคาสุดท้ายต้องตรงกับค่าใช้จ่ายจริง
+    confirmPriceChange();
     const breakdown = getCostBreakdown();
     const effective = getEffectivePrice(); // ✅ ราคาที่ใช้จริง (ปัดเต็ม 10)
     // ผลรวมตามจริงของแต่ละคน
@@ -4162,7 +4223,8 @@ async function completeSession(){
     }, 1500);
   }catch(e){
     console.error(e);
-    toast(e.code === 'too-many-reverses' ? TOO_MANY_REVERSES : 'จบรอบไม่สำเร็จ: ' + e.message);
+    session.status = prevStatus;   // เขียนไม่สำเร็จ = รอบยังไม่จบ
+    toast(e.code === 'too-many-reverses' ? TOO_MANY_REVERSES : 'จบรอบไม่สำเร็จ · ' + thaiErr(e));
     btn.disabled = false;
     renderSummary();
   }
@@ -4268,7 +4330,7 @@ async function loadHistory(){
         </div>
       </div>`;
     }).join('');
-  }catch(e){ el.innerHTML = `<div class="empty">โหลดไม่ได้: ${e.message}</div>`; }
+  }catch(e){ el.innerHTML = `<div class="empty">โหลดไม่ได้ · ${thaiErr(e)}</div>`; }
 }
 
 let _viewingSessionId = null;
@@ -4279,7 +4341,7 @@ async function viewSession(docId){
     if(!snap.exists){ toast('ไม่พบข้อมูล'); return; }
     const d = snap.data();
     renderViewModal(d);
-  }catch(e){ toast('โหลดไม่ได้: '+e.message); }
+  }catch(e){ toast('โหลดไม่ได้ · ' + thaiErr(e)); }
 }
 
 let _viewingSession = null; // เก็บข้อมูล session ที่กำลังดู (ใช้แชร์)
@@ -4656,7 +4718,7 @@ async function shareLineFlex(flex, altText, btnElem){
     toast(res ? '✅ ส่งเรียบร้อย' : 'ยกเลิกการแชร์');
   }catch(e){
     console.error('share error', e);
-    toast('แชร์ไม่ได้: ' + (e.message||'ลองใหม่'));
+    toast('แชร์ไม่ได้ · ' + thaiErr(e));
   }finally{
     if(btnElem){ btnElem.disabled = false; btnElem.innerHTML = orig; }
   }
@@ -4765,7 +4827,7 @@ async function shareCurrentSession(){
     else   { toast('ยกเลิกการแชร์'); }
   }catch(e){
     console.error('share error', e);
-    toast('แชร์ไม่ได้: ' + (e.message||'ลองใหม่'));
+    toast('แชร์ไม่ได้ · ' + thaiErr(e));
   }
   btn.disabled = false; btn.textContent = orig;
 }
@@ -5073,36 +5135,27 @@ async function slipApplyNow(s, picks, isAuto){
     picks = picks.map(x => x.sid === '__local' ? { ...x, sid: id } : x);
   }
   const curId = slipCurId();
-  const cur = picks.filter(x => x.sid === curId);
-  const others = picks.filter(x => x.sid !== curId);
-  const curPlayers = cur.map(x => session.players.find(p => p.id === x.pid)).filter(p => p && !p.cash && !p.transfer);
-  if(!picks.length || curPlayers.length !== cur.length){
+  const curPids = picks.filter(x => x.sid === curId).map(x => x.pid);
+  if(!picks.length || curPids.some(pid => !session.players.some(p => p.id === pid && payState(p) === 'none'))){
     toast('รายชื่อเปลี่ยนไปแล้ว กรุณาเลือกใหม่');
     slipRenderAll();
     return false;
   }
-  const bySid = new Map();
-  others.forEach(x => { if(!bySid.has(x.sid)) bySid.set(x.sid, []); bySid.get(x.sid).push(x.pid); });
+  const bySid = new Map(curPids.length ? [[curId, curPids]] : []);
+  picks.filter(x => x.sid !== curId).forEach(x => { if(!bySid.has(x.sid)) bySid.set(x.sid, []); bySid.get(x.sid).push(x.pid); });
 
   _slipBusy.add(s.id);
   slipRenderAll();
   try{
+    if(curPids.length && _syncTimer){ clearTimeout(_syncTimer); _syncTimer = null; await cloudSync(); }   // ชื่อ/ราคาที่ค้างต้องขึ้น cloud ก่อน
     const ref = db.collection(SLIP_COL).doc(s.id);
-    let patched = new Map(), otherNames = [], memberIds = [];
+    let patched = new Map(), names = [], memberIds = [];
     const hint = { source: isAuto ? 'slip-auto' : 'slip', slipId: s.id };
-    await db.runTransaction(async tx => {
-      patched = new Map(); otherNames = []; memberIds = [];
+    await db.runTransaction(async tx => {   // จองสลิป + ติ๊ก + ประวัติ ครั้งเดียว · ไม่สำเร็จ = สลิปยังรออยู่
+      patched = new Map(); names = []; memberIds = [];
       const slipSnap = await tx.get(ref);
       if(!slipSnap.exists || slipSnap.data().status !== 'new') throw new Error('slip-taken');
       // Firestore: อ่านให้ครบก่อนเขียน
-      // รอบปัจจุบัน: เช็กสำเนาใน cloud ด้วย — ถ้าอีกเครื่องติ๊กคนนี้ไปแล้ว ไม่ติ๊กซ้ำ (แจ้งให้เลือกใหม่)
-      if(cur.length){
-        const csnap = await tx.get(db.collection('payment_sessions').doc(curId));
-        if(csnap.exists){
-          const cl = Array.isArray(csnap.data().players) ? csnap.data().players : [];
-          if(cur.some(x => { const p = cl.find(q => q && q.id === x.pid); return p && (p.cash || p.transfer); })) throw new Error('players-changed');
-        }
-      }
       const reads = [];
       for(const [sid, pids] of bySid){
         const sref = db.collection('payment_sessions').doc(sid);
@@ -5117,7 +5170,7 @@ async function slipApplyNow(s, picks, isAuto){
         const entries = [];
         const players = list.map(p => {
           if(!(p && p.id && r.pids.includes(p.id))) return p;
-          const k = (Number(p.payK) || 0) + 1, amount = amountOwed(d, p);
+          const k = nextPayK(Number(p.payK) || 0), amount = amountOwed(d, p);
           entries.push(ledgerEntry(p.id, p.name, p.memberId, 'pay', 'transfer', amount, k, hint, entries.length));
           if(p.memberId) memberIds.push(p.memberId);
           return { ...p, transfer: true, cash: false, slipRef: s.id, payK: k, payAmt: amount };
@@ -5128,42 +5181,28 @@ async function slipApplyNow(s, picks, isAuto){
           transferAmount: sumOwed(d, players.filter(p => p && p.transfer)),
           updatedAt: new Date(), lastWriterId: _myWriterId };
         patched.set(r.sid, { players });
-        found.forEach(p => otherNames.push(p.name));
+        found.forEach(p => names.push(p.name));
         tx.update(r.sref, upd);
         if(isStaff()) entries.forEach(e => tx.set(r.sref.collection('ledger').doc(e.id), e.data));
       }
-      const allSids = [...new Set(picks.map(x => x.sid))];
       tx.update(ref, {
         status: 'applied',
-        sessionId: cur.length ? curId : others[0].sid,
-        sessionIds: allSids,
-        playerNames: [...curPlayers.map(p => p.name), ...otherNames],
+        sessionId: curPids.length ? curId : picks[0].sid,
+        sessionIds: [...new Set(picks.map(x => x.sid))],
+        playerNames: names,
         appliedAuto: !!isAuto,
         appliedAt: new Date(),
       });
     });
-    // server ยืนยันการจองแล้ว → ค่อยติ๊กในรอบปัจจุบัน (ทางบันทึกเดิมของแอป)
-    curPlayers.forEach(p => {
-      p.transfer = true; p.cash = false; p.slipRef = s.id;
-      _paySrc.set(p.id, hint);
-      if(p.memberId) memberIds.push(p.memberId);
-      updatePlayerCardUI(p.id);
-    });
-    if(curPlayers.length > 1) renderTable();              // ให้ "🧾 โอนรวมกับ …" ของทุกการ์ดอัปเดตพร้อมกัน
+    if(curPids.length && patched.has(curId)) slipAdoptCurrent(curId, patched.get(curId).players, curPids);
     for(const [sid, v] of patched){
       const old = _slipSessions.get(sid);
       if(old) _slipSessions.set(sid, { ...old, players: v.players });
     }
     _slips = _slips.filter(x => x.id !== s.id);
     _slipPick.delete(s.id);
-    if(curPlayers.length){
-      renderSummary();
-      saveDraft();
-      flushSyncNow();
-    }
-    const names = [...curPlayers.map(p => p.name), ...otherNames];
     slipLearn(s, names, [...new Set(memberIds)]);
-    const dates = [...bySid.keys()].map(sid => (_slipSessions.get(sid) || {}).dateDisplay).filter(Boolean);
+    const dates = [...bySid.keys()].filter(sid => sid !== curId).map(sid => (_slipSessions.get(sid) || {}).dateDisplay).filter(Boolean);
     toast(`✅ สลิป ${fmtBaht(s.amount || 0)}฿ → ${names.join(', ')}${dates.length ? ' (รอบ ' + dates.join(', ') + ')' : ''}${isAuto ? ' (อัตโนมัติ)' : ''}`, 3500);
     return true;
   }catch(e){
@@ -5178,6 +5217,20 @@ async function slipApplyNow(s, picks, isAuto){
     _slipBusy.delete(s.id);
     slipRenderAll();
   }
+}
+
+/** รอบปัจจุบันหลังติ๊กจากสลิป: ใช้รายชื่อจาก cloud (listener ข้าม write ของตัวเอง) · ติ๊กที่ยังรอบันทึกในเครื่องไม่หาย · ไม่เขียนทั้งรอบซ้ำ */
+function slipAdoptCurrent(sid, cloud, pids){
+  const mine = new Map(session.players.map(p => [p.id, p]));
+  const dirty = p => mine.has(p.id) && !pids.includes(p.id) && payState(mine.get(p.id)) !== ((_payBase.map[p.id] || {}).s || 'none');
+  const list = cloud.filter(p => p && !_recentlyDeletedIds.has(p.id));
+  const ids = new Set(cloud.map(p => p && p.id));
+  const base = payMap(list.filter(p => !dirty(p)));
+  session.players = [...list.map(p => dirty(p) ? mine.get(p.id) : p), ...session.players.filter(p => !ids.has(p.id))];
+  _payBase = { sid, map: { ..._payBase.map, ...base } };
+  storePayBase(_payBase);
+  renderTable(); renderPlayerListMini(); renderSummary();
+  try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(session)); }catch(e){}
 }
 
 /** จำว่าผู้โอนคนนี้จ่ายให้ชื่อไหน (arrayUnion — เพิ่มอย่างเดียว ไม่ทับของเดิม) · จำเฉพาะชื่อเต็ม (ไม่จำคำแรก/คำนำหน้า) */
@@ -5450,7 +5503,7 @@ function renderLedger(d, entries, pid){
   const players = (d.players || []).filter(p => p && p.id);
   const inList = new Set(players.map(p => p.id));
   const removed = [...new Set(entries.map(e => e.pid))].filter(id => !inList.has(id));
-  const who = e => `${escHtml(e.byLabel || '…' + String(e.by).slice(-4))} (${e.byRole === 'admin' ? 'แอดมิน' : 'คนเก็บเงิน'})`;
+  const who = e => `${escHtml(e.byLabel || 'ยังไม่ตั้งชื่อ')} (${e.byRole === 'admin' ? 'แอดมิน' : 'คนเก็บเงิน'})`;
   const METHOD = { cash: 'เงินสด', transfer: 'โอน' };
   const time = (t, o) => t ? new Date(t).toLocaleString('th-TH', o) : '';
   const hm = { hour: '2-digit', minute: '2-digit' };
@@ -5462,14 +5515,18 @@ function renderLedger(d, entries, pid){
     return `<div class="lg-line">${head} ${fmtBaht(e.amount)}฿${e.op === 'reverse' && e.k === 0 ? ' (ติ๊กจากระบบเดิม · ยอดตามราคาตอนยกเลิก)' : ''}${src}
       <div class="lg-who">${who(e)} · ${time(atOf(e), { day: 'numeric', month: 'short', ...hm })}${late}</div></div>`;
   };
+  const amountOf = p => payState(p) !== 'none' && typeof p.payAmt === 'number' ? p.payAmt : amountOwed(d, p);
+  let legacy = 0, off = 0;
   const block = (id, p) => {
     const rows = entries.filter(e => e.pid === id);
     if(!rows.length && (!p || payState(p) === 'none') && !pid) return '';
     const now = p ? payState(p) : 'none';
     const last = rows[rows.length - 1];
     const replay = last && last.op === 'pay' ? last.method : 'none';
+    if(!rows.length && now !== 'none') legacy++;
+    if(rows.length && replay !== now) off++;
     return `<div class="lg-p" data-pid="${escHtml(id)}">
-      <div class="lg-name">${escHtml(p ? p.name : last.name)}${p ? ` · ${now === 'none' ? 'ยังไม่จ่าย' : METHOD[now]} · ${fmtBaht(amountOwed(d, p))}฿` : ''}</div>
+      <div class="lg-name">${escHtml(p ? p.name : last.name)}${p ? ` · ${now === 'none' ? 'ยังไม่จ่าย' : METHOD[now]} · ${fmtBaht(amountOf(p))}฿` : ''}</div>
       ${!rows.length ? (now !== 'none' ? '<div class="lg-line">🕰 ระบบเดิม (ไม่ทราบผู้ติ๊ก)</div>' : '<div class="lg-line">ยังไม่มีรายการ</div>') : rows.map(line).join('')}
       ${rows.length && replay !== now ? '<div class="slip-flag">⚠️ สถานะตอนนี้ไม่ตรงกับประวัติล่าสุด (อาจติ๊กจากระบบเดิม หรือถูกเขียนทับจากอีกเครื่อง)</div>' : ''}
     </div>`;
@@ -5478,9 +5535,13 @@ function renderLedger(d, entries, pid){
   const current = players.filter(p => want(p.id)).map(p => block(p.id, p)).join('');
   const gone = removed.filter(want).map(id => block(id, null)).join('');
   const net = m => entries.filter(e => e.method === m && want(e.pid)).reduce((t, e) => t + (e.op === 'pay' ? e.amount : -e.amount), 0);
+  const ticked = m => players.filter(p => want(p.id) && payState(p) === m).reduce((t, p) => t + amountOf(p), 0);
+  const why = [legacy ? `ติ๊กจากระบบเดิม (ไม่มีประวัติ) ${legacy} คน` : '', off ? `สถานะไม่ตรงประวัติ ${off} คน` : ''].filter(Boolean).join(' · ');
+  const differs = why || ['cash', 'transfer'].some(m => net(m) !== ticked(m));
   document.getElementById('lg-sub').textContent = `${d.dateDisplay || d.date || ''} · ${entries.filter(e => want(e.pid)).length} รายการ`;
   document.getElementById('lg-body').innerHTML = (current + (gone ? `<div class="slip-hint">ไม่อยู่ในรายชื่อแล้ว</div>${gone}` : '')
-    || '<div class="slip-empty">ยังไม่มีรายการ</div>') + `<div class="lg-net">สุทธิตามประวัติ · 💵 ${fmtBaht(net('cash'))}฿ · 📲 ${fmtBaht(net('transfer'))}฿</div>`;
+    || '<div class="slip-empty">ยังไม่มีรายการ</div>') + `<div class="lg-net">สุทธิตามที่ติ๊กตอนนี้ · 💵 ${fmtBaht(ticked('cash'))}฿ · 📲 ${fmtBaht(ticked('transfer'))}฿</div>`
+    + (differs ? `<div class="slip-flag">ตามประวัติ 💵 ${fmtBaht(net('cash'))}฿ · 📲 ${fmtBaht(net('transfer'))}฿${why ? ' — ' + why : ''}</div>` : '');
 }
 
 function requireAdmin(action){
@@ -5612,13 +5673,23 @@ async function signInLine(){
     await fbAuth.signInWithCustomToken((await res.json()).token);
   }catch(e){
     console.warn('[auth] LINE login failed', e && e.code);
-    toast(`เข้าสู่ระบบไม่สำเร็จ (${(e && e.code) || 'ออฟไลน์?'}) · ลองใหม่`, 4000);
+    toast(`เข้าสู่ระบบไม่สำเร็จ · ${thaiErr(e)}`, 4000);
   }finally{
     _signingIn = false;
     if(document.getElementById('auth-modal').style.display !== 'none'){
       if(_role && !_roleLoading) closeAuthSheet(); else renderAuthSheet();
     }
   }
+}
+/** ข้อความ error ภาษาคน (รหัสจริงดูใน console / Vercel log) */
+function thaiErr(e){
+  const c = String((e && e.code) || '');
+  if(c === 'auth-api/401') return 'บัญชี LINE ตรวจสอบไม่ผ่าน';
+  if(c === 'auth-api/502') return 'ระบบ LINE ขัดข้อง ลองใหม่ภายหลัง';
+  if(c.startsWith('auth-api/') || c.startsWith('auth/') && c !== 'auth/network-request-failed') return 'ระบบเข้าสู่ระบบยังตั้งค่าไม่ครบ แจ้งเจ้าของ';
+  if(c === 'permission-denied') return 'บัญชีนี้ไม่มีสิทธิ์';
+  if(c === 'unavailable' || c === 'auth/network-request-failed' || (e && e.name === 'TypeError') || !navigator.onLine) return 'เน็ตมีปัญหา ลองใหม่';
+  return 'ลองใหม่อีกครั้ง';
 }
 /** กลับมาจากหน้า login ของ LINE → ทำต่อให้จบ */
 async function resumeLineLogin(){
@@ -5676,6 +5747,7 @@ async function editSession(docId){
       session.courts = 1;
     }
     setPayBase(docId, session.players);
+    seePrice(docId, d.perPerson);
     saveDraft();
     switchTab('collect');
     switchSection('payment'); // edit mode ควรไปหน้ารับเงินตรง ๆ
@@ -5689,7 +5761,7 @@ async function editSession(docId){
     toast(origStatus === 'complete'
       ? '🔒 รอบนี้จบแล้ว · ✏️ แก้ไขข้อมูลได้ (สถานะคงเดิม)'
       : 'โหลดข้อมูลแล้ว ✏️ แก้ไขได้เลย');
-  }catch(e){ toast('เกิดข้อผิดพลาด: '+e.message); }
+  }catch(e){ toast('เกิดข้อผิดพลาด · ' + thaiErr(e)); }
 }
 
 async function deleteSession(docId, btn){
@@ -5706,7 +5778,7 @@ async function deleteSession(docId, btn){
     }
     toast('ลบแล้ว');
     loadHistory();
-  }catch(e){ toast('ลบไม่ได้: '+e.message); btn.disabled=false; }
+  }catch(e){ toast('ลบไม่ได้ · ' + thaiErr(e)); btn.disabled=false; }
 }
 
 /* ================================================================
@@ -6241,7 +6313,7 @@ async function savePool(){
     console.log('[savePool] ✅');
   }catch(e){
     console.error('[savePool] ❌', e);
-    toast('บันทึก cloud ไม่สำเร็จ: ' + e.message);
+    toast('บันทึก cloud ไม่สำเร็จ · ' + thaiErr(e));
   }
 }
 
@@ -6583,7 +6655,7 @@ async function importFromHistory(){
     }
   }catch(e){
     console.error('[importFromHistory]', e);
-    toast('นำเข้าไม่สำเร็จ: ' + e.message);
+    toast('นำเข้าไม่สำเร็จ · ' + thaiErr(e));
   }
 }
 
@@ -6669,7 +6741,7 @@ async function loadStockUsage(){
       : [];
   }catch(e){
     console.error('[loadStockUsage] error:', e);
-    toast('โหลดยอดใช้ลูกไม่สำเร็จ: ' + e.message);
+    toast('โหลดยอดใช้ลูกไม่สำเร็จ · ' + thaiErr(e));
   }
 }
 
@@ -6704,7 +6776,7 @@ async function saveStock(){
     return true;
   }catch(e){
     console.error('[saveStock] ❌', e);
-    toast('บันทึก cloud ไม่สำเร็จ: ' + e.message);
+    toast('บันทึก cloud ไม่สำเร็จ · ' + thaiErr(e));
     return false;
   }
 }
@@ -7338,7 +7410,7 @@ async function openCostImage(){
     document.getElementById('ci-loading').style.display = 'none';
   }catch(e){
     console.error('[costImage]', e);
-    document.getElementById('ci-loading').textContent = 'สร้างรูปไม่สำเร็จ: ' + e.message;
+    document.getElementById('ci-loading').textContent = 'สร้างรูปไม่สำเร็จ · ' + thaiErr(e);
   }
 }
 

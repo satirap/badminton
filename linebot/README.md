@@ -199,7 +199,7 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 | บทบาท | อ่าน | เขียน |
 |---|---|---|
 | แอดมิน (`role: admin`) | ทุกอย่างของหน้าเก็บเงิน: รอบทั้งหมด กองกลาง สต็อก สลิป | ได้ทั้งหมด (สลิปลบ/สร้างไม่ได้) |
-| คนเก็บเงิน (`role: cashier`) | รอบที่เปิดอยู่ | ติ๊กเงินสด/โอนในรอบที่เปิดอยู่ · จบรอบ/ลบ/เพิ่ม-ลบคนไม่ได้ |
+| คนเก็บเงิน (`role: cashier`) | รอบที่เปิดอยู่ | ติ๊กเงินสด/โอนในรอบที่เปิดอยู่ · แก้ราคา ค่าใช้จ่าย วิธีคิดเงิน ล็อกบิล จบรอบ ลบ เพิ่ม-ลบจำนวนคนไม่ได้ · ยกเลิกติ๊กจากระบบเดิมไม่ได้ (ให้แอดมิน) |
 | สมาชิก (ไม่ login) และคน login LINE ที่ไม่มีใน `app_admins` | รอบที่เปิดอยู่ | ไม่ได้เลย |
 
 ยังมองเห็นได้โดยทุกคน: **รอบที่เปิดอยู่** (ชื่อเล่น ติ๊กจ่าย ราคา และ `players[].payerId` / `slipRef`)
@@ -208,11 +208,13 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 
 ข้อจำกัดที่ต้องรู้:
 - ช่องเขียน/ลบ `payment_sessions` ของคนทั่วไป **ปิดแล้ว** (หลัง publish rules)
-- กฎตรวจ element ใน array ไม่ได้: คนเก็บเงินที่ใช้ console ยังแก้ชื่อ/`payerId` ในรอบที่เปิดได้ (ยอมรับ เพราะเจ้าของเป็นคนเลือก)
+- กฎตรวจ element ใน array ไม่ได้: คนเก็บเงินที่เขียนเองผ่าน console/SDK ยังแก้ชื่อ/`payerId` **สลับคนในรายชื่อ** (จำนวนเท่าเดิม) หรือเปลี่ยนติ๊ก/ตัวนับยอดโดยไม่ลงประวัติได้ (ยอมรับ เพราะเจ้าของเป็นคนเลือกคนเก็บเงิน)
+- ประวัติรับเงินยืนยันได้ว่า **ใคร** กด **เมื่อไร** แต่ยอดเป็นค่าที่เครื่องนั้นส่งมา (rules ตรวจแค่ว่ามากกว่า 0 และการยกเลิกตรงกับรายการรับเงิน)
+- login อยู่แค่ในแท็บที่เปิด (ปิดหน้า = ต้องกด 🔒 เข้าใหม่)
 - `players` `scores` `config` `play_sessions` (หน้า index/admin/pairing/randomize) ยังเปิดสาธารณะเหมือนเดิม
 
 งานที่ยังค้าง (ยังไม่ทำในรุ่นนี้):
-- **สำรองข้อมูลหลัง go-live:** apiKey สาธารณะจะอ่าน `slip_*` `app_admins` กองกลาง สต็อก และประวัติไม่ได้อีก ต้องมีวิธีสำรองใหม่ (เช่น script ด้วย service account)
+- **เจ้าของต้องตัดสินใจก่อน go-live — สำรองข้อมูลหลัง publish rules:** apiKey สาธารณะจะอ่าน `slip_*` `app_admins` `members` `app_settings` กองกลาง สต็อก รอบที่จบแล้ว และ `ledger` ไม่ได้อีก วิธีใน CLAUDE.md จึงใช้ไม่ได้ ต้องมีวิธีใหม่ (เช่น script ด้วย service account บนเครื่องเจ้าของ) และเพิ่ม `members` `app_settings` `app_admins` `slip_reminders` `payment_sessions/*/ledger` ในรายการของ CLAUDE.md
 - **`admin.html`** ยังใช้รหัสผ่านที่อยู่ใน source และคอลเลกชันของมันยังเขียนได้สาธารณะ
 - `versions/v2-court-hours-numeric/payment.html` ยังอยู่บน Pages (หลัง publish rules จะอ่านได้แค่รอบที่เปิด เขียนไม่ได้)
 
@@ -230,7 +232,7 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
    (ถ้าทดสอบแล้วพบว่าต้องใช้จริง ให้เจ้าของเพิ่ม role **Service Account Token Creator**)
 5. URL ของ bot ใน `payment.html` ตั้งไว้แล้ว: `const AUTH_URL = 'https://badminton-linebot.vercel.app/api/auth';` (เป็น URL สาธารณะ ไม่ใช่ความลับ · ถ้าเปลี่ยนโดเมน Vercel ต้องแก้ตรงนี้)
    ดูโดเมนที่ Vercel → Project → Settings → Domains · **ต้องเป็นของโปรเจกต์เราเท่านั้น ห้ามเดา** (ID token ของแอดมินถูกส่งไปที่นี่) ·
-   ถ้าค่านี้ว่าง แอดมินจะ login ไม่ได้
+   ถ้าค่านี้ว่าง แอดมินจะ login ไม่ได้ · **ถ้าเปลี่ยนโดเมน ต้องแก้ `connect-src` ใน `<meta http-equiv="Content-Security-Policy">` ด้วย** ไม่งั้นเบราว์เซอร์บล็อกการ login
 
 ## ลำดับ go-live (ห้ามสลับลำดับ)
 
@@ -240,6 +242,17 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 1. **สำรองทุก collection** ไป `backups/<timestamp>/` ตาม CLAUDE.md และตรวจจำนวน: `payment_sessions` `pool_state` `shuttle_stock` `slip_payments` `slip_aliases` `slip_reminders` `app_admins` `players` `scores` `config` `play_sessions` `members` `app_settings` และ subcollection `payment_sessions/*/ledger` ทุกรอบ (สามอย่างหลังมีเมื่อใช้ 5.7.0 แล้ว · ต้องสำรองก่อน publish rules ครั้งถัด ๆ ไป) · **ต้อง deploy bot พร้อมหน้าเว็บ** (`core.js` `amountOwed`)
    — เป็นการสำรองรอบสุดท้ายที่ apiKey สาธารณะยังอ่านได้
 2. Firestore → Rules → **คัดลอก rules ปัจจุบันเก็บในโฟลเดอร์ backup** · ดูว่ามีวันหมดอายุ `request.time < timestamp.date(...)` ไหม (แท็บ Rules มี version history ด้วย)
+
+3. **ดูรูปแบบ rules ที่ใช้จริง** (จากข้อ 2) เพราะผลช่วงหลัง deploy เว็บแต่ยังไม่ publish ต่างกัน:
+   | rules ที่ใช้อยู่ | หลัง deploy 5.7.0 ก่อน publish |
+   |---|---|
+   | เปิดหมด `match /{document=**} { allow read, write: if true; }` | login ได้ ติ๊กได้ · แต่ `ledger` `members` `app_settings` `app_admins` เปิดให้ทุกคนจนกว่าจะ publish |
+   | แยกตาม collection และ **ไม่มี** `app_admins` | login แล้วขึ้น "ตรวจสิทธิ์ไม่สำเร็จ (ออฟไลน์?)" (ไม่ได้ออฟไลน์) · **ไม่มีใครเขียนได้เลย** หน้าเป็นอ่านอย่างเดียว |
+   | มี `app_admins` แต่ **ไม่ครอบ** `payment_sessions/*/ledger` | login ได้ แต่การติ๊กเด้งกลับ บันทึกไม่ได้ |
+
+   สองแบบหลัง: เตรียมขั้น 4 ให้พร้อม publish ต่อจากขั้น 3 ทันที
+4. **สร้างสิทธิ์เจ้าของล่วงหน้า (ก่อน deploy เว็บ):** Firestore → Data → `app_admins` → Document ID = `line:` + ค่า `ADMIN_LINE_USER_ID` (เช่น `line:Uxxxx…`) → `role` (string) = `admin` · `label` = ชื่อเรียก
+   (ใช้ได้เมื่อ bot กับ LINE Login channel อยู่ Provider เดียวกัน · ตอน login ในขั้น 3 ถ้า UID ที่แสดงไม่ตรง ให้สร้างเอกสารใหม่ตาม UID นั้น)
 
 **1. Firebase Auth + LINE** — ทำหัวข้อ "ตั้งค่า LINE Login สำหรับแอดมิน" ข้อ 1-4 · Anonymous provider ปิดไว้ (ถ้าเคยเปิด ปิดหรือไม่ก็ได้ rules ไม่รับ)
 
@@ -251,12 +264,18 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 
 **3. Deploy 5.7.0 (เว็บ + bot พร้อมกัน · rules เก่ายังใช้อยู่)**
 ⚠️ ตั้งแต่ 5.7.0 การติ๊กเขียนรอบ + `ledger` ในครั้งเดียว · ดู rules เก่า (ข้อ 0.2) ก่อน: ถ้าไม่มีกฎที่ครอบ subcollection (เช่น `match /{document=**}` ที่ allow) **การติ๊กจะบันทึกไม่ได้เลยจนกว่าจะ publish rules** — ทำขั้น 3-4 ต่อกันให้จบ และอย่าติ๊กระหว่างนั้น
-1. ตรวจว่า `AUTH_URL` ตรงกับโดเมน Vercel จริง (ข้อ 5 ของหัวข้อตั้งค่า) + bump patch ตาม CLAUDE.md → deploy (commit → `main` → push) · ตรวจว่าหน้าจริงแสดงเวอร์ชันใหม่และ hash ตรง
+1. **Deploy bot ก่อนหน้าเว็บ** แล้วทดสอบ `/api/auth` (ไม่ใช้ token จริง):
+   ```
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://badminton-linebot.vercel.app/api/auth \
+     -H 'Origin: https://satirap.github.io' -H 'content-type: application/json' -d '{"idToken":"x"}'
+   ```
+   ต้องได้ **401** · `404` = ยังไม่ deploy · `503` = env ไม่ครบ · `403` = `ALLOWED_ORIGIN` ผิด — **หยุดถ้าไม่ใช่ 401** (401 ยังไม่ยืนยันว่า Channel ID และ key ถูก ต้องดูตอน login จริงในข้อ 3)
+   จากนั้น ตรวจว่า `AUTH_URL` ตรงกับโดเมน Vercel จริง (ข้อ 5 ของหัวข้อตั้งค่า) + bump patch ตาม CLAUDE.md → deploy เว็บ (commit → `main` → push) · ตรวจว่าหน้าจริงแสดงเวอร์ชันใหม่และ hash ตรง
 2. ส่งสลิปทดสอบ: Vercel log ต้องเห็น **`[fs] auth=sa`** + `stored` · ชื่อในเอกสารใหม่ถูกปิดบาง (`สมชาย ใ.`) · **หยุดถ้าเป็น `auth=apikey`** (ห้าม publish rules)
-3. เจ้าของ เปิด `payment.html` ใน LINE → 🔒 → `เข้าสู่ระบบด้วย LINE` → ขึ้น "ยังไม่ได้รับสิทธิ์" พร้อม UID (`line:U…`) → `📋 คัดลอก UID`
-   - **หยุดถ้า login ไม่สำเร็จ:** `auth-api/403` = origin ไม่ตรง · `auth-api/401` = Channel ID ผิด · `auth-api/503` = env ไม่ครบ
-4. Firebase console → Firestore → Data → `+ Start collection` → `app_admins` → Document ID = **UID ที่คัดลอก** → field `role` (string) = `admin` · `label` = ชื่อเรียก → Save
-5. โหลดหน้าใหม่ → เห็น 🔓 + ประวัติโหลดได้ + กล่องสลิปมีสลิปทดสอบ
+3. เจ้าของ เปิด `payment.html` ใน LINE → 🔒 → `เข้าสู่ระบบด้วย LINE` → ต้องเป็น 🔓 (สร้างสิทธิ์ไว้แล้วในข้อ 0.4)
+   - **หยุดถ้า login ไม่สำเร็จ:** "บัญชี LINE ตรวจสอบไม่ผ่าน" = Channel ID ผิด · "ระบบเข้าสู่ระบบยังตั้งค่าไม่ครบ" = env/origin/key (ดูสถานะใน Vercel log `[auth]`)
+4. ถ้าขึ้น "ยังไม่ได้รับสิทธิ์" → `📋 คัดลอก UID` → สร้าง `app_admins/<UID>` ตามข้อ 0.4 → โหลดหน้าใหม่
+5. ตรวจว่า ประวัติโหลดได้ + กล่องสลิปมีสลิปทดสอบ
 6. **แอดมินคนที่ 2:** ทำข้อ 3-5 บนมือถือของเขา (`role` = `admin`) · ถ้ามีคนเก็บเงินแยก ทำเหมือนกันด้วย `role` = `cashier` (เห็น 💵 ติ๊กได้ใน 📥 รับเงิน)
 7. เอกสาร `app_admins` เก่าจาก 5.5 (uid แบบ anonymous) ไม่มีผลแล้ว · เจ้าของลบเองใน console ได้
 8. Reminder dry run: Actions → slip-reminders → Run workflow `dry_run=1` → ดูชื่อใน Vercel log
@@ -265,7 +284,9 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 1. Firestore → Rules → วาง `firestore.rules` จาก `main`
 2. **Rules Playground** ต้องได้ตามนี้: ไม่ login `get /payment_sessions/<id รอบเปิด>` Allow · `get <id รอบจบ>` Deny · `delete /payment_sessions/<id>` Deny ·
    login UID = `line:U…` ของแอดมิน: `get /slip_payments/<id>` Allow, `delete /payment_sessions/<id>` Allow (จำลองเท่านั้น) · UID มั่ว: `get /slip_payments/<id>` Deny ·
-   UID คนเก็บเงิน (ถ้ามี): `update` รอบเปิดเป็น `{status:'complete'}` Deny
+   UID คนเก็บเงิน (ถ้ามี): `update` รอบเปิดเป็น `{status:'complete'}` Deny · `update` เปลี่ยน `perPerson` หรือ `billing` Deny · `get /payment_sessions/<id>/ledger/p_x_1` Deny ·
+   UID มั่ว: `get /members/x` Deny · `get /app_settings/billing` Deny · UID แอดมิน: `get /members/x` Allow
+   (การสร้างรายการ `ledger` จำลองใน Playground ไม่ได้ครบ — ตรวจด้วยการติ๊กจริงแล้วเปิด 🧾 หลัง publish)
 3. **Publish** รอราว 1 นาที
 4. ตรวจด้วย apiKey สาธารณะ (อ่านอย่างเดียว · ตัว DELETE ชี้ id ที่ไม่มีจริง)
    ```
@@ -283,11 +304,20 @@ LINE Developers → Messaging API → Webhook URL = `https://<โปรเจก
 **5. ย้อนกลับ (ลำดับสำคัญ: โค้ดเก่าใช้กับ rules ใหม่ไม่ได้)**
 1. **Rules ก่อน:** Firestore → Rules → version history (หรือข้อความจากข้อ 0.2) → Publish · แล้ว **ตั้ง `SLIP_MASK_NAMES=1` และ Redeploy ทันที** (ข้อมูลกลับมาอ่านได้สาธารณะ)
 2. เว็บ/bot เฉพาะเมื่อ 5.7 เองมีปัญหา: บน `main` `git revert` commit ของ 5.7 → push → ตรวจเวอร์ชัน · Vercel → Deployments → ตัวก่อนหน้า → **Instant Rollback**
+   - ⚠️ **ชื่อจริงที่เก็บตั้งแต่ข้อ 4.5 จะกลับมาอ่านได้สาธารณะ** ทันทีที่ย้อน rules (`SLIP_MASK_NAMES=1` มีผลเฉพาะสลิปใหม่) · ถ้าต้องเอาออก เจ้าของจัดการเองใน console (แอปลบสลิปไม่ได้)
    - ย้อนแค่ rules พอเฉพาะเมื่อ rules เก่ายอมให้เขียน subcollection `ledger` (ดูข้อ 4) ไม่งั้นต้องย้อนเว็บ+bot ด้วย · **ห้าม** ย้อนเว็บไป ≤5.6 ขณะ rules 5.7 ยังใช้อยู่ (แอดมิน PIN จะเขียนไม่ได้)
 3. ข้อมูล: ไม่มีการย้าย/ลบ · backup จากข้อ 0.1 มีไว้ให้เจ้าของกู้เองถ้าจำเป็น
 4. ของ 5.7.0 ที่ค้างหลังย้อน: `ledger` `members` `app_settings` และฟิลด์ `memberId` `payK` `payAmt` `billing` ทิ้งไว้ได้ โค้ดเก่าไม่อ่าน ·
    ย้อนแค่ rules: ประวัติ/สมาชิก/วิธีคิดเงินของ 5.7.0 จะเขียนตาม rules เก่าที่ใช้อยู่ (ถ้า rules เก่าไม่ยอมให้เขียน subcollection `ledger` การติ๊กจะบันทึกไม่ได้ทั้งชุด ต้องย้อนเว็บด้วย) ·
    ย้อนเว็บ+bot: ติ๊กระหว่างนั้นไม่มีในประวัติ (ขึ้น ⚠️ หลังอัปกลับ) และรอบบุฟเฟต์จะถูกโค้ดเก่าคิดแบบหารเท่า — **จบหรือเปลี่ยนรอบบุฟเฟต์เป็นหารเท่าก่อนย้อน**
+
+## ถ้าแอดมิน login ไม่ได้ (ทางกลับเข้า)
+
+สาเหตุที่เป็นได้: `/api/auth` หรือโปรเจกต์ Vercel ล่ม/เปลี่ยนโดเมน · `LINE_LOGIN_CHANNEL_ID` ผิด · LINE channel ถูกกลับเป็น Developing · key ของ service account ถูกลบ/หมุน (กระทบ bot ด้วย)
+
+1. เจ้าของแก้ข้อมูลที่จำเป็นได้เสมอใน Firebase console → Firestore → Data
+2. ต้องกลับไปเก็บเงินในแอปทันที: Firebase console → Firestore → Rules → version history → เลือก rules เดิม → **Publish** แล้ว **ย้อนเว็บด้วย** (ข้อ 5.2) — หน้า 5.7.0 ต้อง login เสมอ ย้อนแค่ rules ยังติ๊กไม่ได้ · ตั้ง `SLIP_MASK_NAMES=1` และ Redeploy (ดูคำเตือนข้อ 5)
+3. แก้สาเหตุแล้วทำขั้น 3-4 ใหม่
 
 ## เทสต์
 

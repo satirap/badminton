@@ -16,7 +16,8 @@ service cloud.firestore {
     match /play_sessions/{id} { allow read, write: if true; }
 
     // รอบที่เปิดอยู่: ทุกคนอ่านได้ (สมาชิกดูใน LINE ไม่ต้อง login) · รอบที่จบแล้ว/ประวัติ: แอดมินเท่านั้น
-    // เขียน: แอดมิน · คนเก็บเงิน (cashier) แก้ได้เฉพาะรอบที่เปิด ห้ามเปลี่ยนสถานะ/วันที่ ห้ามเพิ่ม/ลบคน · ลบ: แอดมิน
+    // เขียน: แอดมิน · คนเก็บเงิน (cashier) แก้ได้เฉพาะรอบที่เปิด เฉพาะรายชื่อ/ตัวนับยอด (ราคา ค่าใช้จ่าย สถานะ วันที่ ห้าม) จำนวนคนต้องเท่าเดิม · ลบ: แอดมิน
+    // ⚠️ rules ตรวจ element ใน array ไม่ได้: คนเก็บเงินที่เขียนเองผ่าน console ยังแก้ชื่อ/สลับคน/แก้ติ๊กโดยไม่ลงประวัติได้
     match /payment_sessions/{id} {
       allow get:  if resource == null || resource.data.status == 'open' || isAdmin();
       allow list: if resource.data.status == 'open' || isAdmin();
@@ -26,8 +27,8 @@ service cloud.firestore {
         && request.resource.data.status == 'open'
         && request.resource.data.players is list
         && request.resource.data.players.size() == resource.data.players.size()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(
-             ['status', 'completedAt', 'date', 'billing']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+             ['players', 'cashCount', 'transferCount', 'paidCount', 'cashAmount', 'transferAmount', 'updatedAt', 'lastWriterId', 'lastWriteId']);
       allow delete: if isAdmin();
 
       // ประวัติรับเงิน (5.7.0): เพิ่มอย่างเดียว · uid ต้องตรงกับรายการ · แก้/ลบไม่ได้ · อ่านได้เฉพาะแอดมิน
@@ -44,8 +45,8 @@ service cloud.firestore {
             && d.pid is string && d.pid.size() > 0 && d.pid.size() <= 64
             && d.name is string && d.name.size() <= 60
             && d.op in ['pay', 'reverse'] && d.method in ['cash', 'transfer']
-            && d.amount is number && d.amount >= 0 && d.amount <= 100000
-            && d.k is int && d.k >= 0 && d.k <= 10000
+            && d.amount is number && d.amount >= 0 && d.amount <= 100000 && (d.op == 'reverse' || d.amount > 0)
+            && d.k is int && d.k >= 0 && d.k <= 9007199254740991
             && eid == (d.op == 'pay' ? 'p_' : 'r_') + d.pid + '_' + string(d.k)
             && d.source in ['hand', 'slip', 'slip-auto', 'remove'] && (d.source == 'hand' || role() == 'admin')
             && (!('memberId' in d) || (d.memberId is string && d.memberId.size() <= 40))
@@ -53,9 +54,11 @@ service cloud.firestore {
         }
         function mirrors(d) {
           return d.op == 'pay' ? d.k >= 1
-            : (d.k == 0 || (payDoc(d).data.pid == d.pid && payDoc(d).data.method == d.method && payDoc(d).data.amount == d.amount));
+            : d.k == 0 ? role() == 'admin'      // ยกเลิกติ๊กจากระบบเดิม (ไม่มีรายการรับเงินให้เทียบ): แอดมินเท่านั้น
+            : (payDoc(d).data.pid == d.pid && payDoc(d).data.method == d.method && payDoc(d).data.amount == d.amount);
         }
         allow read: if isAdmin();
+        allow get: if role() == 'cashier' && eid.matches('r_.*');   // ตรวจว่ายกเลิกไปแล้วหรือยัง
         allow create: if staff() && okEntry(request.resource.data) && mirrors(request.resource.data)
           && existsAfter(/databases/$(database)/documents/payment_sessions/$(id))
           && (role() == 'admin' || getAfter(/databases/$(database)/documents/payment_sessions/$(id)).data.status == 'open');

@@ -172,7 +172,7 @@
       return {
         set: (ref, data, opts) => { pending.push(['set', ref, data, opts]); },
         update: (ref, data) => { pending.push(['update', ref, data]); },
-        commit: async () => { const n = ++batchNo; applyAll(pending, '', merge => ({ merge, batch: n })); notify(); },
+        commit: async () => { window.__batchTries = (window.__batchTries || 0) + 1; const n = ++batchNo; applyAll(pending, '', merge => ({ merge, batch: n })); notify(); },
       };
     },
     runTransaction: async fn => {
@@ -206,7 +206,9 @@
     },
     signOut: async () => { window.__authCalls.signOut++; fireUser = null; authNotify(); },
   };
+  authObj.setPersistence = async p => { window.__persistence = p; };
   const auth = () => authObj;
+  auth.Auth = { Persistence: { LOCAL: 'local', SESSION: 'session', NONE: 'none' } };
 
   window.firebase = { __fake: true, initializeApp: () => ({}), firestore, auth, apps: [{}] };
   window.__fakeDb = { get: (c, id) => { const d = col(c).get(id); return d === undefined ? undefined : JSON.parse(JSON.stringify(logShape(d))); } };

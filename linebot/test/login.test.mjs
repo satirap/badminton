@@ -36,6 +36,12 @@ test('valid ID token -> only {token}, a correctly signed Firebase custom token f
   assert.ok(crypto.verify('sha256', Buffer.from(`${h}.${c}`), SA.publicKey, Buffer.from(sig, 'base64url')), 'signature');
 });
 
+test('a body over 8 KB is refused before parsing; LINE is never called', async () => {
+  const f = line(CLAIMS);
+  for(const body of [{ idToken: 'x', pad: 'y'.repeat(9000) }, 'z'.repeat(20000)]) assert.equal((await call({ body }, f)).status, 413);
+  assert.equal(f.calls.length, 0);
+});
+
 for(const [label, f] of [
   ['LINE rejects the token', () => line({ error: 'invalid_request', error_description: 'IdToken expired.' }, 400)],
   ['expired', () => line({ ...CLAIMS, exp: NOW / 1000 - 1 })],
